@@ -1780,8 +1780,9 @@ def plan_transfer(paths, dest, excludes=None, cancel_check=None, on_progress=Non
 
       tasks       exact write order (folder first, then its children, natural
                   sort) - the queue that guarantees JOC playback order. A
-                  selected `.zip` becomes a ('dir', folder) task followed by
-                  ('zip', folder): the worker unpacks it there, in one pass.
+                  `.zip` anywhere in the selected tree becomes a ('dir', folder)
+                  task followed by ('zip', folder): the worker unpacks it there,
+                  in one pass.
       skipped     source folders that could not be read at all, with a reason
                   (e.g. the damaged FAT entry that Android answers with EIO),
                   plus archives that are corrupt, encrypted or unsafe.
@@ -1797,8 +1798,9 @@ def plan_transfer(paths, dest, excludes=None, cancel_check=None, on_progress=Non
     total_files = 0
     total_bytes = 0
     skipped = []
+    zip_targets = set()
 
-    def walk(src, dst, entry=None, expand_zip=True):
+    def walk(src, dst, entry=None):
         nonlocal total_files, total_bytes
         if src in excludes:
             return
@@ -1825,11 +1827,12 @@ def plan_transfer(paths, dest, excludes=None, cancel_check=None, on_progress=Non
             return
 
         if is_file:
-            if expand_zip and looks_like_zip(name):
-                # A *selected* archive is unpacked into `<dest>/<name>/`, never
-                # copied as a .zip. Only top-level selections expand: a zip that
-                # merely sits inside a selected folder stays a file, so copying
-                # a tree still reproduces that tree exactly.
+            if looks_like_zip(name):
+                # A .zip anywhere in the selected tree is unpacked into
+                # `<dest>/<name>/`, never copied as a .zip. This includes an
+                # archive inside a selected folder: it behaves exactly as if
+                # that archive had been selected directly. A zip *inside* an
+                # archive is still written as a file (extraction is one level).
                 try:
                     with zipfile.ZipFile(src, 'r') as zf:
                         members = zip_member_infos(zf)
@@ -1842,6 +1845,14 @@ def plan_transfer(paths, dest, excludes=None, cancel_check=None, on_progress=Non
                     skipped.append((src, reason))
                     return
                 folder = os.path.join(dst, zip_folder_name(name))
+                # Two archives unpacking into one folder would mix two trees.
+                # FAT is case-insensitive, so compare the target casefolded.
+                key = os.path.normpath(folder).casefold()
+                if key in zip_targets:
+                    raise RuntimeError(
+                        'أرشيفان بنفس الاسم سيفكّان في مجلد واحد «{}» — '
+                        'أعد تسمية أحدهما'.format(os.path.basename(folder)))
+                zip_targets.add(key)
                 tasks.append((folder, folder, 'dir'))
                 tasks.append((src, folder, 'zip'))
                 total_files += len(members)
@@ -1870,7 +1881,7 @@ def plan_transfer(paths, dest, excludes=None, cancel_check=None, on_progress=Non
                 skipped.append((src, describe_os_error(exc)))
                 return
             for child in children:
-                walk(child.path, dst_path, child, expand_zip=False)
+                walk(child.path, dst_path, child)
 
     for root in sorted(paths, key=natural_sort_key):
         walk(root, dest)

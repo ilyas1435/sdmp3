@@ -818,7 +818,7 @@ class FakeZip(object):
 
 
 class ZipArchiveTests(unittest.TestCase):
-    """Selected `.zip` files are unpacked, in order, in one write pass."""
+    """Selected and nested `.zip` files are unpacked, in order, in one write pass."""
 
     def setUp(self):
         self.tempdir = tempfile.TemporaryDirectory()
@@ -937,15 +937,35 @@ class ZipArchiveTests(unittest.TestCase):
         self.assertEqual(total_files, 2)
         self.assertEqual(total_bytes, 3)
 
-    def test_plan_leaves_an_archive_inside_a_folder_as_a_file(self):
+    def test_plan_expands_an_archive_inside_a_selected_folder(self):
         folder = os.path.join(self.root, 'music')
         os.makedirs(folder)
-        self.make_zip(os.path.join('music', 'inner.zip'), [('a.mp3', b'a')])
-        tasks, _files, _bytes, _skipped = project.plan_transfer([folder], self.dest)
+        zip_path = self.make_zip(os.path.join('music', 'inner.zip'),
+                                 [('a.mp3', b'a')])
+        tasks, files, total_bytes, skipped = project.plan_transfer([folder], self.dest)
 
-        self.assertIn((os.path.join(folder, 'inner.zip'),
-                       os.path.join(self.dest, 'music', 'inner.zip'), 'file'), tasks)
-        self.assertNotIn('zip', [kind for _src, _dst, kind in tasks])
+        self.assertEqual(skipped, [])
+        self.assertEqual([(dst, kind) for _src, dst, kind in tasks], [
+            (os.path.join(self.dest, 'music'), 'dir'),
+            (os.path.join(self.dest, 'music', 'inner'), 'dir'),
+            (os.path.join(self.dest, 'music', 'inner'), 'zip'),
+        ])
+        self.assertIn((zip_path, os.path.join(self.dest, 'music', 'inner'), 'zip'),
+                      tasks)
+        self.assertEqual(files, 1)
+        self.assertEqual(total_bytes, 1)
+        self.assertNotIn((zip_path,
+                          os.path.join(self.dest, 'music', 'inner.zip'), 'file'),
+                         tasks)
+
+    def test_plan_refuses_two_archives_with_the_same_target(self):
+        folder = os.path.join(self.root, 'music')
+        os.makedirs(folder)
+        self.make_zip(os.path.join('music', 'same.zip'), [('a.mp3', b'a')])
+        self.make_zip(os.path.join('music', 'SAME.ZIP'), [('b.mp3', b'b')])
+
+        with self.assertRaisesRegex(RuntimeError, 'أرشيفان بنفس الاسم'):
+            project.plan_transfer([folder], self.dest)
 
     def test_a_folder_named_like_an_archive_is_not_unpacked(self):
         folder = os.path.join(self.root, 'box.zip')
@@ -1014,6 +1034,24 @@ class ZipWorkerTests(unittest.TestCase):
             os.path.join(self.dest, 'album', '01 Track A.mp3')))
         # The archive is a source, never a destination file.
         self.assertFalse(os.path.exists(os.path.join(self.dest, 'album.zip')))
+
+    def test_archive_inside_a_selected_folder_is_unpacked_in_place(self):
+        folder = os.path.join(self.root, 'collection')
+        os.makedirs(folder)
+        zip_path = os.path.join(folder, 'disc.zip')
+        with zipfile.ZipFile(zip_path, 'w') as zf:
+            zf.writestr('track.mp3', b'audio')
+
+        snapshot = self.run_zip_worker([folder])
+
+        self.assertEqual(snapshot['status'], 'done')
+        self.assertEqual(snapshot['copied'], 1)
+        self.assertEqual(snapshot['zip_archives'], 1)
+        self.assertEqual(snapshot['zip_files'], 1)
+        self.assertTrue(os.path.isfile(os.path.join(
+            self.dest, 'collection', 'disc', 'track.mp3')))
+        self.assertFalse(os.path.exists(os.path.join(
+            self.dest, 'collection', 'disc.zip')))
 
     def test_an_archive_from_the_destination_folder_still_unpacks(self):
         # Regression: the extraction folder used to be fed back into the queue,

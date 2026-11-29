@@ -265,9 +265,12 @@ progress, stay cancellable and be reported like any other transfer.
   one, so the folder exists before its contents and the archive is a single
   queue entry. Totals use each member's **uncompressed** size, so the progress
   bar, the ETA, the free-space check and the 48 MB speed probe stay honest.
-- Only **top-level selections** expand: a zip inside a selected folder is copied
-  as a file (`walk(..., expand_zip=False)` for children), so copying a tree
-  still reproduces that tree exactly.
+- **Every `.zip` file in the planned tree expands**, not only top-level
+  selections: an archive inside a selected folder becomes
+  `<destination>/<folder>/<archive>/` exactly as if it had been selected
+  directly. A zip *inside* an archive is still written as a file (extraction is
+  one level), and a folder named `x.zip` is still a folder. `plan_transfer`
+  emits the same `('dir', folder)` + `('zip', folder)` pair at any depth.
 - `verify` size-checks the members like any planned file. With `verify_content`
   they are size-only (`size_only=zip_targets`) — there is no source file to hash,
   and reporting that as a mismatch would be a lie.
