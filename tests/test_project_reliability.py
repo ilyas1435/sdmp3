@@ -1225,6 +1225,25 @@ class ZipSearchTests(unittest.TestCase):
         self.assertTrue(response.get_json()['items'][0]['is_zip'])
 
 
+class PageControlsTests(unittest.TestCase):
+    """The page must ship the controls the copy flow depends on."""
+
+    def setUp(self):
+        project.app.testing = True
+        self.html = project.app.test_client().get('/').get_data(as_text=True)
+
+    def test_page_offers_select_all_in_the_browser_header(self):
+        self.assertIn('id="selectAllBtn"', self.html)
+        self.assertIn('function toggleSelectAllInView()', self.html)
+        self.assertIn('function syncSelectAllButton()', self.html)
+        self.assertEqual(self.html.count('<script>'), 1)
+
+    def test_page_offers_the_resume_button_and_request(self):
+        self.assertIn('id="resumeCopyBtn"', self.html)
+        self.assertIn('function resumeCopy()', self.html)
+        self.assertIn('resume: true', self.html)
+
+
 class TransferRouteTests(unittest.TestCase):
     def test_main_page_loads_nested_group_and_bulk_assignment_controls(self):
         client = project.app.test_client()
@@ -1703,6 +1722,120 @@ class NaturalSortKeyTests(unittest.TestCase):
             out = os.path.join(destination, 'مصدر', 'درجة 10³', '01 درس.mp3')
             with open(out, 'rb') as fh:
                 self.assertEqual(fh.read(), b'audio')
+
+
+class ResumeAfterErrorTests(unittest.TestCase):
+    """A real unplug mid-copy, then the real resume request, end to end."""
+
+    def setUp(self):
+        self.tempdir = tempfile.TemporaryDirectory()
+        self.root = os.path.join(self.tempdir.name, 'source')
+        self.music = os.path.join(self.root, 'music')
+        self.dest = os.path.join(self.tempdir.name, 'destination')
+        os.makedirs(self.music)
+        os.makedirs(self.dest)
+        self.names = ['01 first.mp3', '02 second.mp3', '03 third.mp3']
+        self.payloads = [b'A' * 24, b'B' * 16, b'C' * 8]
+        for name, payload in zip(self.names, self.payloads):
+            with open(os.path.join(self.music, name), 'wb') as fh:
+                fh.write(payload)
+        self.out = {name: os.path.join(self.dest, 'music', name)
+                    for name in self.names}
+        project.reset_state()
+
+    def tearDown(self):
+        project.reset_state()
+        self.tempdir.cleanup()
+
+    def _start(self, payload):
+        with mock.patch.object(project, 'check_destination', return_value=None), \
+                mock.patch.object(project, 'acquire_wakelock'), \
+                mock.patch.object(project, 'release_wakelock'):
+            response = project.app.test_client().post('/transfer/start',
+                                                      json=payload)
+        body = response.get_json()
+        self.assertTrue(body.get('success'), body)
+        project.ACTIVE_THREAD.join(30)
+        return project.get_state_snapshot()
+
+    def test_unplug_then_resume_rewrites_only_what_is_missing(self):
+        real_copy = project.copy_file_sequential
+
+        def unplug_mid_copy(src, dst, cancel_check=None, on_bytes=None):
+            if os.path.basename(src) == '02 second.mp3':
+                # A yanked USB device leaves the half-written file behind and
+                # cannot even unlink it: the error path never runs.
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                with open(dst, 'wb') as fh:
+                    fh.write(b'PART')
+                raise OSError(errno.ENODEV, 'No such device')
+            return real_copy(src, dst, cancel_check=cancel_check,
+                             on_bytes=on_bytes)
+
+        payload = {'paths': [self.music], 'dest': self.dest, 'verify': True}
+        with mock.patch.object(project, 'copy_file_sequential',
+                               side_effect=unplug_mid_copy):
+            first = self._start(payload)
+
+        self.assertEqual(first['status'], 'done', first)
+        self.assertEqual(first['failed'], 1, first)
+        self.assertIn('02 second.mp3', ' '.join(first['errors']))
+        self.assertEqual(first['verified'], 2, first)
+        with open(self.out['02 second.mp3'], 'rb') as fh:
+            self.assertEqual(fh.read(), b'PART')
+        before = os.stat(self.out['01 first.mp3'])
+
+        second = self._start(dict(payload, resume=True, confirm_merge=True))
+
+        self.assertEqual(second['status'], 'done', second)
+        self.assertEqual(second['failed'], 0, second)
+        self.assertEqual(second['verify_total'], 3, second)
+        self.assertEqual(second['verified'], 3, second)
+        self.assertEqual(second['verify_failed'], [], second)
+        # The complete file was not rewritten ...
+        after = os.stat(self.out['01 first.mp3'])
+        self.assertEqual(after.st_ino, before.st_ino)
+        self.assertEqual(after.st_mtime_ns, before.st_mtime_ns)
+        # ... and only the one file that was missing was written this run.
+        self.assertEqual(second['copied_bytes'], 16, second)
+        for name, expected in zip(self.names, self.payloads):
+            with open(self.out[name], 'rb') as fh:
+                self.assertEqual(fh.read(), expected, name)
+
+        # A second resume changes nothing at all and still verifies everything.
+        third = self._start(dict(payload, resume=True, confirm_merge=True))
+        self.assertEqual(third['status'], 'done', third)
+        self.assertEqual(third['copied_bytes'], 0, third)
+        self.assertEqual(third['verified'], 3, third)
+
+    def test_resume_re_extracts_an_archive_instead_of_trusting_the_folder(self):
+        archive = os.path.join(self.root, 'album.zip')
+        with zipfile.ZipFile(archive, 'w') as zf:
+            zf.writestr('01.mp3', b'Z' * 8)
+        payload = {'paths': [archive], 'dest': self.dest, 'verify': True}
+        first = self._start(payload)
+        self.assertEqual(first['status'], 'done', first)
+        extracted = os.path.join(self.dest, 'album', '01.mp3')
+        with open(extracted, 'rb') as fh:
+            self.assertEqual(fh.read(), b'Z' * 8)
+
+        with mock.patch.object(project, 'extract_zip_to_dest',
+                               wraps=project.extract_zip_to_dest) as extract_spy:
+            second = self._start(dict(payload, resume=True, confirm_extract=True))
+
+        self.assertEqual(second['status'], 'done', second)
+        self.assertEqual(extract_spy.call_count, 1, extract_spy.call_args_list)
+        with open(extracted, 'rb') as fh:
+            self.assertEqual(fh.read(), b'Z' * 8)
+
+    def test_resume_with_a_missing_source_reports_an_error_and_writes_nothing(self):
+        missing = os.path.join(self.tempdir.name, 'unplugged')
+        payload = {'paths': [missing], 'dest': self.dest, 'verify': True,
+                   'resume': True}
+        snapshot = self._start(payload)
+        self.assertEqual(snapshot['status'], 'error', snapshot)
+        self.assertTrue(snapshot['file'], snapshot)
+        self.assertEqual(os.listdir(self.dest), [])
 
 
 if __name__ == '__main__':

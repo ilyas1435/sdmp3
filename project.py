@@ -2304,6 +2304,21 @@ def copy_thread_task(paths, dest, excludes=None, groups=None, verify=True,
                               for p, r in skipped[:3])
             raise RuntimeError('تعذر فك الأرشيف' + (': ' + detail if detail else ''))
 
+        # Nothing planned: say why. Reporting «اكتمل النسخ بنجاح» for a source
+        # that vanished (unplugged OTG) or an unreadable tree told the user a
+        # copy succeeded when no byte was written — and the resume button then
+        # looked like it had done something it had not.
+        if not tasks:
+            missing = [p for p in paths if not os.path.exists(p)]
+            if missing:
+                raise RuntimeError(
+                    'المصدر غير موجود: {} — أعد توصيله بنفس المسار ثم أعد '
+                    'المحاولة.'.format(missing[0]))
+            if skipped:
+                detail = '؛ '.join('{} — {}'.format(p, r) for p, r in skipped[:3])
+                raise RuntimeError('لم يُقرأ من المصدر أي ملف: ' + detail)
+            raise RuntimeError('لا توجد ملفات في المصدر المحدد — لم يُنسخ شيء.')
+
         if not has_enough_space(dest, needed_bytes):
             raise RuntimeError(
                 'المساحة المتوفرة غير كافية. المطلوب تقريباً: {}'.format(format_size(needed_bytes)))
@@ -3168,7 +3183,14 @@ HTML_TEMPLATE = """
             background:var(--surface-field); }
         .browser-sort { display:flex; align-items:center; gap:8px; padding:6px 11px;
             font-size:calc(12px * var(--font-scale)); color:var(--text-muted);
-            border-bottom:1px solid var(--field-line); }
+            border-bottom:1px solid var(--field-line); flex-wrap:wrap; }
+        /* Select-all sits opposite the sort control: it acts on the rows below,
+           so it belongs to the list header, not to the action bar. */
+        .browser-sort .select-all-btn { margin-inline-start:auto; display:inline-flex;
+            align-items:center; gap:6px; padding:5px 10px; min-height:32px;
+            font-size:calc(12px * var(--font-scale)); }
+        .browser-sort .select-all-btn .icon { width:14px; height:14px; color:var(--accent); }
+        .browser-sort .select-all-btn:disabled { opacity:.5; }
         /* Input + two icon buttons on one line. The magnifier button is gone:
            Enter runs the search, so a third control was only stealing width
            from the field. The two neighbours are 36px — big enough to hit. */
@@ -3962,6 +3984,14 @@ HTML_TEMPLATE = """
                     <option value="date_desc">التاريخ (الأحدث أولاً)</option>
                     <option value="date_asc">التاريخ (الأقدم أولاً)</option>
                 </select>
+                <!-- Selects the rows the browser is showing right now; a folder
+                     carries its whole subtree, so one tap covers the folder. -->
+                <button type="button" class="btn btn-outline btn-sm select-all-btn" id="selectAllBtn"
+                        onclick="toggleSelectAllInView()" aria-pressed="false"
+                        title="تحديد كل ما هو معروض الآن في هذا المجلد">
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#ico-check"></use></svg>
+                    <span id="selectAllLabel">تحديد الكل</span>
+                </button>
             </div>
             <div id="searchControls">
                 <div class="browser-search">
@@ -4799,6 +4829,7 @@ HTML_TEMPLATE = """
         }
         renderGroupUI();
         updateSavedOperationControls();
+        syncSelectAllButton();
     }
 
     // ---- selection size behind the action bar -------------------------
@@ -6233,12 +6264,13 @@ HTML_TEMPLATE = """
 
     function appendItemRows(parentElement, items, opts) {
         parentElement.innerHTML = '';
-        if (!items.length) { parentElement.innerHTML = '<div style="padding:10px; color:var(--text-muted);">مجلد فارغ</div>'; return; }
+        if (!items.length) { parentElement.innerHTML = '<div style="padding:10px; color:var(--text-muted);">مجلد فارغ</div>'; syncSelectAllButton(); return; }
         items.forEach(item => {
             let div = document.createElement('div');
             div.innerHTML = itemRowHtml(item, opts);
             parentElement.appendChild(div);
         });
+        syncSelectAllButton();
     }
 
     function loadSubFolders(path, parentElement) {
@@ -6483,6 +6515,49 @@ HTML_TEMPLATE = """
         if(cb.checked) includePath(cb.value, isDir);
         else excludePath(cb.value);
         refreshCheckboxStates();
+    }
+
+    // ---- «تحديد الكل»: exactly the rows the browser is showing now --------
+    // The tree shows one folder at a time, so selecting its rows selects that
+    // folder's content; a selected folder already carries its whole subtree, so
+    // nothing here walks the disk. It works the same in the search view.
+    function visibleSourceCheckboxes() {
+        let tree = document.getElementById('treeContainer');
+        if (!tree) return [];
+        return Array.prototype.slice.call(tree.querySelectorAll('.checkbox'))
+            .filter(function(cb) { return cb.value && cb.value.charAt(0) === '/'; });
+    }
+
+    function checkboxIsFolder(cb) {
+        let row = cb.closest ? cb.closest('.item-row') : null;
+        return !!(row && row.querySelector('.toggle-btn'));
+    }
+
+    function toggleSelectAllInView() {
+        let boxes = visibleSourceCheckboxes();
+        if (!boxes.length) return;
+        let allSelected = boxes.every(function(cb) { return isPathSelected(cb.value); });
+        boxes.forEach(function(cb) {
+            if (allSelected) excludePath(cb.value);
+            else includePath(cb.value, checkboxIsFolder(cb));
+        });
+        refreshCheckboxStates();
+        syncSelectAllButton();
+    }
+
+    function syncSelectAllButton() {
+        let btn = document.getElementById('selectAllBtn');
+        if (!btn) return;
+        let label = document.getElementById('selectAllLabel');
+        let boxes = visibleSourceCheckboxes();
+        let allSelected = boxes.length > 0 && boxes.every(function(cb) {
+            return isPathSelected(cb.value);
+        });
+        btn.disabled = boxes.length === 0;
+        // Reuse the outline button's existing "open" look, no new colour.
+        btn.classList.toggle('is-open', allSelected);
+        btn.setAttribute('aria-pressed', allSelected ? 'true' : 'false');
+        if (label) label.textContent = allSelected ? 'إلغاء التحديد' : 'تحديد الكل';
     }
 
     // Search-result checkboxes use this: a committed selection is also saved to

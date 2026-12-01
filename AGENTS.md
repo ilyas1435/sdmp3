@@ -378,6 +378,17 @@ three `<section class="section">` blocks separated by a hairline (`.section + .s
   keyboard with the same instant behaviour (a 96px margin keeps the sticky head
   plus one row clear). The folder-scope *options* are still in
   `#searchScopeModal` (see «Search scope»).
+  The sort row carries **«تحديد الكل»** (`#selectAllBtn`,
+  `toggleSelectAllInView()`) at its end (`margin-inline-start:auto`, the row
+  wraps instead of clipping on a narrow phone). It selects **the rows the
+  browser is showing right now** — folder rows included, because a selected
+  folder already carries its subtree — and never walks the disk; the same
+  function serves the search view, since both render through
+  `appendItemRows()` → `itemRowHtml()`. When every shown row is selected it
+  becomes «إلغاء التحديد» (`aria-pressed`, the `btn-outline.is-open` look) and
+  clears them; `syncSelectAllButton()` runs from `refreshCheckboxStates()` and
+  `appendItemRows()` (including the empty-folder branch) so the label can never
+  disagree with the tree.
   `#treeContainer` has a **fixed height** (`.tree { height: clamp(320px, 54vh,
   560px) }`), not a content-driven one: without it a search result set of a few
   rows collapsed the browser to a sliver and every folder open resized the page.
@@ -889,6 +900,12 @@ A `jocReviewTxt` checkbox (in الإعدادات › الفهرس) defers txt-do
   image and jittered. An absolute layer is sized to the document, so neither
   scrolling nor the URL bar can resize or re-crop it; `will-change:transform`
   keeps it on one compositor layer.
+- **Nothing planned is an error, never «اكتمل النسخ بنجاح».** After planning,
+  `copy_thread_task` refuses an empty queue with a reason: a selected root that
+  no longer exists («المصدر غير موجود: … — أعد توصيله بنفس المسار»), roots that
+  were all unreadable (`skipped` detail), or a genuinely empty selection. An
+  unplugged OTG used to finish `status='done'` with 0 copied files, which is the
+  one lie the resume button cannot correct.
 - **Resume copy.** `lastCopyRequest` remembers the original `/transfer/start`
   body; `#resumeCopyBtn` appears after a copy error/failed item and sends the
   same request with `resume:true`, `confirm_merge:true`, `confirm_extract:true`.
