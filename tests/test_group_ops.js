@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict');
-const {assignPaths, moveGroup, clampSegments, leafName, renameDepthError} = require('../static/sdmp3_group_ops.js');
+const {assignPaths, moveGroup, clampSegments, commonAncestorSegments, leafName, renameDepthError} = require('../static/sdmp3_group_ops.js');
 
 function group(id, name, paths = []) {
     return {id, name, paths};
@@ -13,6 +13,15 @@ assert.deepEqual(clampSegments(['a:b?c*d']), ['a-b-c-d'],
     'every illegal character is sanitized, not just the first one');
 assert.equal(leafName('مجموعة/مادة/درس'), 'درس',
     'inline child-folder renaming receives only the last path segment');
+assert.deepEqual(commonAncestorSegments([]), [], 'no selection has no shared source folder');
+assert.deepEqual(commonAncestorSegments([['المشترك'], ['المشترك']]), ['المشترك'],
+    'items in one source folder share that folder');
+assert.deepEqual(commonAncestorSegments([['المشترك', 'أ'], ['المشترك', 'ب']]), ['المشترك'],
+    'sibling folders share their parent');
+assert.deepEqual(commonAncestorSegments([['أ', 'ب'], ['أ', 'ب', 'ج']]), ['أ', 'ب'],
+    'nested selections share the nearest common ancestor');
+assert.deepEqual(commonAncestorSegments([['أ'], ['ب']]), [],
+    'different top-level folders share only the source root');
 
 {
     const groups = [group(1, 'أ', ['/src/1']), group(2, 'ب', ['/src/2'])];

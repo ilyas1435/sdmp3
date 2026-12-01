@@ -26,6 +26,24 @@
         return segments.length ? segments[segments.length - 1] : '';
     }
 
+    // Nearest shared ancestor of a list of relative segment arrays. An empty
+    // array means there is no shared sub-folder (the source root itself).
+    function commonAncestorSegments(paths) {
+        const list = (paths || []).map(function (segments) {
+            return (segments || []).map(function (part) { return String(part || '').trim(); })
+                .filter(Boolean);
+        });
+        if (!list.length) return [];
+        let prefix = list[0].slice();
+        for (const segments of list.slice(1)) {
+            let i = 0;
+            while (i < prefix.length && i < segments.length && prefix[i] === segments[i]) i++;
+            prefix = prefix.slice(0, i);
+            if (!prefix.length) break;
+        }
+        return prefix;
+    }
+
     function clampSegments(input, maxDepth) {
         const depthLimit = Number.isInteger(maxDepth) && maxDepth > 0
             ? Math.min(maxDepth, MAX_DEPTH) : MAX_DEPTH;
@@ -176,6 +194,7 @@
     return {
         assignPaths: assignPaths,
         moveGroup: moveGroup,
+        commonAncestorSegments: commonAncestorSegments,
         clampSegments: clampSegments,
         leafName: leafName,
         renameDepthError: renameDepthError

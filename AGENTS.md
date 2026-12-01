@@ -457,23 +457,26 @@ and is displayed as a breadcrumb, but the UI never creates nesting any more.
 ## «تنظيم ذكي»: propose from the selection, preview, apply
 `smartOrganizeGroups()` builds its proposal **only from `selectedPaths`** — the
 files and folders the user actually checked — never from the whole source tree.
-Each selected item maps to its own parent path relative to `currentSourceRoot`
-(`sourceRelativeParent`), keeping the last `SMART_DEPTH` segments and falling
-back to `sourceBasename()` for an item sitting directly in the root.
+The goal is **one shared copy folder**, not scattering one copy-group per
+parent. `sourceRelativeParent()` finds each item's parent relative to
+`currentSourceRoot`; `SDMP3GroupOps.commonAncestorSegments()` finds the nearest
+shared source folder. Fallback is `sourceBasename()` when there is no shared
+sub-folder, then `المصدر`. Source files/folders are not renamed or moved.
 
-`SMART_DEPTH` is now the constant **1**: one folder named after the item's own
-parent, not the whole original path chain. The General setting and
-`pickSmartDepth` are gone; `clampGroupSegments()` still enforces the FAT/length
-rules and `GROUP_MAX_DEPTH` (3) before the preview, so it can never propose a
-group the server would refuse. A legacy saved `smart_depth` in `settings.json`
-is still loaded/clamped by `sdmp3_state` but no longer reaches the page.
+`SMART_DEPTH` is the constant **1**: one proposed folder, named after the shared
+source folder. The General setting and `pickSmartDepth` are gone;
+`clampGroupSegments(..., SMART_DEPTH)` still enforces FAT/length rules while
+`GROUP_MAX_DEPTH` (3) remains the manual grouping limit. A legacy saved
+`smart_depth` in `settings.json` is still loaded/clamped by `sdmp3_state` but
+no longer reaches the page.
 
-The proposal is a **preview** (`smartPreview` → `#smartPreview`), one checkbox
-per folder with its item count and «موجود/جديد»: nothing is written until
-«تطبيق على N مجلد». `applySmartPreview()` takes the checked rows only, removes
-their paths from any previous group, reuses a folder whose path already exists
-(`groupPathKey`) and drops whatever became empty. `cancelSmartPreview()` throws
-the proposal away.
+The proposal is a **preview** (`smartPreview` → `#smartPreview`): one proposed
+folder with its item count and «موجود/جديد»; nothing is written until
+«تطبيق على 1 مجلد». `applySmartPreview()` removes moved paths from their
+previous group, **preserves existing members that are not selected**, reuses a
+folder whose `groupPathKey` already exists, drops groups that became empty, and
+commits `copyGroups` only after building the full next list.
+`cancelSmartPreview()` throws the proposal away.
 
 ## Remembered UI state (`localStorage sdmp3_ui_state_v1`)
 A refresh used to lose the cart. Now `scheduleUiSave()` (300ms debounce, called

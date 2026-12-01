@@ -4126,7 +4126,7 @@ HTML_TEMPLATE = """
                         <span>مجلدات النسخ</span>
                     </div>
                     <div class="group-section-actions">
-                        <button type="button" class="btn btn-outline btn-sm" onclick="smartOrganizeGroups()" title="يقترح مجلداً لكل مسار أب، للمحدد فقط"><svg class="icon" aria-hidden="true"><use href="#ico-spark"></use></svg> تنظيم ذكي</button>
+                        <button type="button" class="btn btn-outline btn-sm" onclick="smartOrganizeGroups()" title="يجمع كل المحدد في مجلد نسخ واحد باسم المصدر المشترك"><svg class="icon" aria-hidden="true"><use href="#ico-spark"></use></svg> تنظيم ذكي</button>
                         <button type="button" class="btn btn-outline btn-sm" onclick="startNewGroup()"><svg class="icon" aria-hidden="true"><use href="#ico-plus"></use></svg> مجلد جديد</button>
                     </div>
                 </div>
@@ -5291,12 +5291,11 @@ HTML_TEMPLATE = """
         for (let i = 0; i < targets.length; i++) targets[i].classList.remove('is-drop');
     }
 
-    // ---- «تنظيم ذكي»: propose one folder per source parent, preview it ----
-    // The two old failure modes were selections that sit directly in the source
-    // root (no common parent) and selections from different parents (a single
-    // "common parent" dumped them all together). Here every item is mapped to
-    // its own parent path relative to the source root, so both work, and the
-    // proposal is shown before anything is written.
+    // ---- «تنظيم ذكي»: gather the selection under one shared source folder ----
+    // The goal is not to scatter items into one copy-group per parent. Every
+    // checked file/folder stays selected; a single proposed folder gathers them
+    // under the shared source folder name, and nothing is written before preview.
+    const SMART_DEPTH = 1;
     let smartPreview = null;   // [{name, paths, checked, existing}]
 
     function sourceBasename() {
@@ -5317,29 +5316,31 @@ HTML_TEMPLATE = """
     // Every segment must be a legal FAT name and the whole path must fit the
     // limits the server enforces; a value that cannot be fixed is dropped and
     // the caller falls back to the source folder's own name.
-    function clampGroupSegments(parts) {
-        // Keep the closest source folders, within the app's three-level limit.
-        return window.SDMP3GroupOps.clampSegments(parts, GROUP_MAX_DEPTH);
+    function clampGroupSegments(parts, maxDepth) {
+        let depth = maxDepth === undefined ? GROUP_MAX_DEPTH : maxDepth;
+        return window.SDMP3GroupOps.clampSegments(parts, depth);
     }
 
     function buildSmartProposal() {
-        let buckets = {};
-        let order = [];
-        let existing = {};
-        copyGroups.forEach(function(g) { existing[groupPathKey(g.name)] = true; });
-        Array.from(selectedPaths.keys()).forEach(function(path) {
-            let segs = clampGroupSegments(sourceRelativeParent(path));
-            if (!segs.length) segs = clampGroupSegments([sourceBasename()]);
-            if (!segs.length) segs = ['المصدر'];
-            let name = segs.join('/');
-            let key = name.toLowerCase();
-            if (!buckets[key]) {
-                buckets[key] = {name: name, paths: [], checked: true, existing: !!existing[key]};
-                order.push(key);
-            }
-            buckets[key].paths.push(path);
+        let selected = Array.from(selectedPaths.keys());
+        let parents = selected.map(function(path) {
+            return clampGroupSegments(sourceRelativeParent(path), GROUP_MAX_DEPTH);
         });
-        return order.map(function(k) { return buckets[k]; });
+        let shared = window.SDMP3GroupOps.commonAncestorSegments(parents);
+        let segs = clampGroupSegments(
+            shared.length ? [shared[shared.length - 1]] : [sourceBasename()],
+            SMART_DEPTH);
+        if (!segs.length) segs = clampGroupSegments(['المصدر'], SMART_DEPTH);
+        let name = segs.join('/');
+        let key = groupPathKey(name);
+        let existing = Object.create(null);
+        copyGroups.forEach(function(g) { existing[groupPathKey(g.name)] = true; });
+        return [{
+            name: name,
+            paths: selected,
+            checked: true,
+            existing: !!existing[key],
+        }];
     }
 
     function smartOrganizeGroups() {
@@ -5402,32 +5403,35 @@ HTML_TEMPLATE = """
         if (!smartPreview) return;
         let chosen = smartPreview.filter(function(p) { return p.checked; });
         if (!chosen.length) { setGroupStatus('لم تختر شيئاً للتطبيق.'); return; }
-        // Whatever this proposal claims leaves its previous folder first: one
-        // item lives in exactly one group.
-        let moving = {};
+        // Build the next group list first. Whatever this proposal moves leaves
+        // its previous folder, but existing members NOT in the selection are
+        // preserved. Nothing is committed until the list is complete.
+        let moving = new Set();
         chosen.forEach(function(p) {
-            p.paths.forEach(function(x) { moving[x] = true; });
+            p.paths.forEach(function(x) { moving.add(x); });
         });
-        copyGroups.forEach(function(g) {
-            g.paths = g.paths.filter(function(p) { return !moving[p]; });
+        let next = copyGroups.map(function(g) {
+            return {id: g.id, name: g.name, paths: g.paths.slice()};
         });
+        next.forEach(function(g) {
+            g.paths = g.paths.filter(function(p) { return !moving.has(p); });
+        });
+        next = next.filter(function(g) { return g.paths.length > 0; });
         chosen.forEach(function(p) {
-            let key = p.name.toLowerCase();
-            ensureGroupParents(p.name);
+            let key = groupPathKey(p.name);
             let target = null;
-            for (let i = 0; i < copyGroups.length; i++) {
-                if (groupPathKey(copyGroups[i].name) === key) { target = copyGroups[i]; break; }
+            for (let i = 0; i < next.length; i++) {
+                if (groupPathKey(next[i].name) === key) { target = next[i]; break; }
             }
             if (!target) {
                 target = {id: nextGroupId++, name: p.name, paths: []};
-                copyGroups.push(target);
+                next.push(target);
             }
-            let set = new Set(target.paths);
-            p.paths.forEach(function(x) { set.add(x); });
-            target.paths = Array.from(selectedPaths.keys()).filter(function(path) {
-                return set.has(path);
-            });
+            let ordered = target.paths.slice();
+            p.paths.forEach(function(x) { if (ordered.indexOf(x) === -1) ordered.push(x); });
+            target.paths = ordered;
         });
+        copyGroups = next;
         smartPreview = null;
         renderSmartPreview();
         renderGroupUI();
