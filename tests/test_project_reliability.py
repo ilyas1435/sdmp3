@@ -1299,6 +1299,33 @@ class TransferRouteTests(unittest.TestCase):
             finally:
                 project.reset_state()
 
+    def test_transfer_start_forwards_resume_to_the_worker(self):
+        with tempfile.TemporaryDirectory() as tempdir:
+            source = os.path.join(tempdir, 'source')
+            destination = os.path.join(tempdir, 'destination')
+            os.makedirs(source)
+            os.makedirs(destination)
+            with open(os.path.join(source, 'track.mp3'), 'wb') as fh:
+                fh.write(b'audio')
+            project.reset_state()
+            try:
+                with mock.patch.object(project, 'check_destination', return_value=None), \
+                        mock.patch.object(project.threading, 'Thread') as thread_factory, \
+                        mock.patch.object(project, 'ACTIVE_THREAD', None):
+                    response = project.app.test_client().post('/transfer/start', json={
+                        'paths': [source],
+                        'dest': destination,
+                        'verify': True,
+                        'resume': True,
+                    })
+
+                self.assertEqual(response.status_code, 200)
+                self.assertTrue(response.get_json()['success'])
+                args = thread_factory.call_args.kwargs['args']
+                self.assertTrue(args[-1])
+            finally:
+                project.reset_state()
+
     def test_zip_only_transfer_starts_the_worker_without_extracting_in_the_request(self):
         with tempfile.TemporaryDirectory() as tempdir:
             source = os.path.join(tempdir, 'source')
@@ -1459,7 +1486,7 @@ class TransferRouteTests(unittest.TestCase):
                 self.assertEqual(response.status_code, 200)
                 self.assertTrue(response.get_json()['success'])
                 args = thread_factory.call_args.kwargs['args']
-                self.assertEqual(args[-2:], (True, True))
+                self.assertEqual(args[4:6], (True, True))
                 snapshot = project.get_state_snapshot()
                 self.assertEqual(snapshot['verify_mode'], 'content')
                 self.assertTrue(snapshot['verify_content'])
@@ -1555,6 +1582,88 @@ class CopyGroupValidationTests(unittest.TestCase):
             [{'name': 'دروس', 'paths': ['/sdcard/a.mp3']}], ['/sdcard/a.mp3'])
         self.assertEqual(error, None)
         self.assertEqual(groups, [('دروس', ['/sdcard/a.mp3'])])
+
+
+class ResumeCopyTests(unittest.TestCase):
+    """A resume re-plans safely, skips only verified-size files, and verifies all."""
+
+    def setUp(self):
+        self.tempdir = tempfile.TemporaryDirectory()
+        self.root = os.path.join(self.tempdir.name, 'source')
+        self.dest = os.path.join(self.tempdir.name, 'destination')
+        self.folder = os.path.join(self.root, 'album')
+        os.makedirs(self.folder)
+        os.makedirs(self.dest)
+        self.first = os.path.join(self.folder, '01 First.mp3')
+        self.second = os.path.join(self.folder, '02 Second.mp3')
+        with open(self.first, 'wb') as fh:
+            fh.write(b'A' * 24)
+        with open(self.second, 'wb') as fh:
+            fh.write(b'B' * 16)
+        self.first_out = os.path.join(self.dest, 'album', '01 First.mp3')
+        self.second_out = os.path.join(self.dest, 'album', '02 Second.mp3')
+        project.reset_state()
+
+    def tearDown(self):
+        project.reset_state()
+        self.tempdir.cleanup()
+
+    def test_resume_rechecks_content_before_skipping_a_same_size_file(self):
+        os.makedirs(os.path.dirname(self.first_out))
+        with open(self.first_out, 'wb') as fh:
+            fh.write(b'X' * 24)  # same size, wrong bytes
+
+        with mock.patch.object(project, 'has_enough_space', return_value=True), \
+                mock.patch.object(project, 'acquire_wakelock'), \
+                mock.patch.object(project, 'release_wakelock'), \
+                mock.patch.object(project, 'invalidate_cache_for_path'), \
+                mock.patch.object(project, 'flush_destination', return_value=''), \
+                mock.patch.object(project, 'copy_file_sequential',
+                                  wraps=project.copy_file_sequential) as copy_spy:
+            project.copy_thread_task(
+                [self.folder], self.dest, verify=True, verify_content=True,
+                resume=True)
+            snapshot = project.get_state_snapshot()
+
+        self.assertEqual(snapshot['status'], 'done', snapshot)
+        self.assertEqual(snapshot['verified'], 2, snapshot)
+        self.assertEqual(snapshot['verify_failed'], [], snapshot)
+        self.assertEqual(copy_spy.call_count, 2, copy_spy.call_args_list)
+        self.assertEqual(copy_spy.call_args_list[0].args[0], self.first)
+        with open(self.first_out, 'rb') as fh:
+            self.assertEqual(fh.read(), b'A' * 24)
+
+    def test_resume_skips_completed_size_and_still_verifies_every_file(self):
+        os.makedirs(os.path.dirname(self.first_out))
+        with open(self.first_out, 'wb') as fh:
+            fh.write(b'A' * 24)
+
+        with mock.patch.object(project, 'has_enough_space', return_value=True), \
+                mock.patch.object(project, 'acquire_wakelock'), \
+                mock.patch.object(project, 'release_wakelock'), \
+                mock.patch.object(project, 'invalidate_cache_for_path'), \
+                mock.patch.object(project, 'flush_destination', return_value=''), \
+                mock.patch.object(project, 'copy_file_sequential',
+                                  wraps=project.copy_file_sequential) as copy_spy:
+            project.copy_thread_task(
+                [self.folder], self.dest, verify=True, verify_content=False,
+                resume=True)
+            snapshot = project.get_state_snapshot()
+
+        self.assertEqual(snapshot['status'], 'done', snapshot)
+        self.assertEqual(snapshot['copied'], 2, snapshot)
+        self.assertEqual(snapshot['verify_total'], 2, snapshot)
+        self.assertEqual(snapshot['verified'], 2, snapshot)
+        self.assertEqual(snapshot['verify_failed'], [], snapshot)
+        self.assertEqual(snapshot['failed'], 0, snapshot)
+        self.assertEqual(snapshot['copied_bytes'], 16, snapshot)
+        self.assertEqual(copy_spy.call_count, 1, copy_spy.call_args_list)
+        self.assertEqual(copy_spy.call_args_list[0].args[0], self.second)
+        self.assertEqual(copy_spy.call_args_list[0].args[1], self.second_out)
+        with open(self.first_out, 'rb') as fh:
+            self.assertEqual(fh.read(), b'A' * 24)
+        with open(self.second_out, 'rb') as fh:
+            self.assertEqual(fh.read(), b'B' * 16)
 
 
 if __name__ == '__main__':

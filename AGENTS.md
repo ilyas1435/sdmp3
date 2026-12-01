@@ -884,6 +884,16 @@ A `jocReviewTxt` checkbox (in الإعدادات › الفهرس) defers txt-do
   image and jittered. An absolute layer is sized to the document, so neither
   scrolling nor the URL bar can resize or re-crop it; `will-change:transform`
   keeps it on one compositor layer.
+- **Resume copy.** `lastCopyRequest` remembers the original `/transfer/start`
+  body; `#resumeCopyBtn` appears after a copy error/failed item and sends the
+  same request with `resume:true`, `confirm_merge:true`, `confirm_extract:true`.
+  `copy_thread_task(..., resume=True)` re-plans, removes no completed file,
+  skips a `kind=='file'` only if destination size matches **and** — with
+  `verify_content` — source and destination SHA-256 match, never trusts old
+  counters, always re-runs `kind=='zip'`, still deletes partial files, runs
+  `sync_with_heartbeat`, then `verify_copied_files` on **every** planned file,
+  and only then runs `auto_spoof`. No byte-level resume, no checkpoint manifest,
+  no parallel copying. `copied_bytes` counts bytes written on this run.
 - **Queue hook, not a queue.** `transferQueue = []` + `renderQueue()` fill
   `#queueBlock`/`#queueRows`/`#queueCount` and the `#barQueueBadge`; the block is
   hidden while the list is empty and **nothing enqueues yet**. The scheduled-copy

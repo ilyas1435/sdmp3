@@ -1422,6 +1422,20 @@ def copy_stream_sequential(reader, dst, cancel_check=None, on_bytes=None):
     return written
 
 
+def _resume_file_complete(src, dst, verify_content=False):
+    """Safe resume candidate; final verification rechecks every planned file."""
+    try:
+        if not (os.path.isfile(dst) and not os.path.islink(dst)
+                and os.path.getsize(dst) == os.path.getsize(src)):
+            return False
+        if verify_content:
+            return (_hash_file_for_verification(src)
+                    == _hash_file_for_verification(dst))
+        return True
+    except OSError:
+        return False
+
+
 def _remove_if_empty_dir(path):
     try:
         if path and os.path.isdir(path) and not os.listdir(path):
@@ -2119,13 +2133,13 @@ def dest_inside_source(paths, dest):
 
 
 def copy_thread_task(paths, dest, excludes=None, groups=None, verify=True,
-                     verify_content=False):
+                     verify_content=False, resume=False):
     acquire_wakelock()
     verify_content = bool(verify_content)
     verify = bool(verify or verify_content)
     verify_mode = 'content' if verify_content else ('size' if verify else 'off')
     reset_state(status='copying', action='copy', start_time=time.time(),
-                phase='planning', verify_mode=verify_mode,
+                phase='resuming' if resume else 'planning', verify_mode=verify_mode,
                 verify_content=verify_content, flush_warning='')
     copied = 0
     bytes_done = 0
@@ -2483,13 +2497,20 @@ def copy_thread_task(paths, dest, excludes=None, groups=None, verify=True,
 
             if kind == 'file':
                 try:
-                    written = run_with_retries(
-                        copy_one_file, src, dst_path,
-                        _cancel_check=is_cancelled,
-                        _budget=retry_budget)
-                    planned_files[dst_path] = written
-                    planned_sources[dst_path] = src
-                    copied += 1
+                    if resume and _resume_file_complete(src, dst_path, verify_content):
+                        # Never trust an earlier run's counter. A complete file
+                        # is re-verified below like any freshly copied one.
+                        planned_files[dst_path] = os.path.getsize(dst_path)
+                        planned_sources[dst_path] = src
+                        copied += 1
+                    else:
+                        written = run_with_retries(
+                            copy_one_file, src, dst_path,
+                            _cancel_check=is_cancelled,
+                            _budget=retry_budget)
+                        planned_files[dst_path] = written
+                        planned_sources[dst_path] = src
+                        copied += 1
                 except TransferCancelled:
                     raise
                 except Exception as e:
@@ -4626,6 +4647,7 @@ HTML_TEMPLATE = """
         <div id="inlineNotify" style="display:none; flex-wrap:wrap; margin-top:14px; padding:12px 14px; border-radius:10px; font-size:calc(13.5px * var(--font-scale)); line-height:1.7; text-align:center; font-weight:600; border:1px solid; align-items:center; justify-content:center; gap:8px;"></div>
         <div style="display:flex; gap:12px; margin-top:20px;">
             <button class="btn btn-danger" id="cancelProgressBtn" style="width:100%; padding: 12px;" onclick="cancelTransfer()">إيقاف وإلغاء</button>
+            <button class="btn btn-primary" id="resumeCopyBtn" style="display:none; width:100%; padding: 12px;" onclick="resumeCopy()">استكمال الملفات الناقصة</button>
             <button class="btn btn-primary" id="closeProgressBtn" style="display:none; width:100%; padding: 12px;" onclick="resetTransfer()">تم وإغلاق</button>
         </div>
     </div>
@@ -8372,6 +8394,7 @@ HTML_TEMPLATE = """
             confirm_merge: !!confirmMerge,
             confirm_extract: !!confirmExtract
         };
+        lastCopyRequest = Object.assign({}, reqData);
 
         fetch('/transfer/start', {
             method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(reqData)
@@ -8393,6 +8416,45 @@ HTML_TEMPLATE = """
             if(data.error) showInlineError('تعذر بدء النسخ: ' + data.error);
             else { showProgressModal(); checkTransferStatus(); }
         });
+    }
+
+    // Resume is a new request over the same selection, not a byte-level undo.
+    // The server re-plans, skips only matching complete files, verifies all.
+    function resumeCopy() {
+        if (!lastCopyRequest || transferRunning) return;
+        let reqData = Object.assign({}, lastCopyRequest, {
+            resume: true,
+            confirm_merge: true,
+            confirm_extract: true
+        });
+        let btn = document.getElementById('resumeCopyBtn');
+        if (btn) btn.style.display = 'none';
+        unlockCompletionSound();
+        maybeAskNotificationPermission();
+        fetch('/transfer/start', {
+            method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(reqData)
+        }).then(r=>r.json()).then(data=>{
+            if (data.error) {
+                if (btn) btn.style.display = 'inline-flex';
+                showInlineError('تعذر الاستكمال: ' + data.error);
+                return;
+            }
+            showProgressModal(); checkTransferStatus();
+        }).catch(err => {
+            if (btn) btn.style.display = 'inline-flex';
+            showInlineError('تعذر الاستكمال: ' + err);
+        });
+    }
+
+    function syncResumeButton(data) {
+        let btn = document.getElementById('resumeCopyBtn');
+        if (!btn) return;
+        let verifyFailed = Array.isArray(data.verify_failed) ? data.verify_failed.length : 0;
+        let canResume = !!lastCopyRequest && data.action === 'copy' && !transferRunning && (
+            data.status === 'error' || data.status === 'cancelled' ||
+            (data.status === 'done' && ((data.failed || 0) > 0 || verifyFailed > 0 || data.verify_cancelled))
+        );
+        btn.style.display = canResume ? 'inline-flex' : 'none';
     }
 
     function startSpoofOnly() {
@@ -9053,6 +9115,7 @@ HTML_TEMPLATE = """
     // Queue hook for the upcoming scheduled copy: the next batch only has to
     // push {label, sizeText, ...} and call renderQueue(). Nothing enqueues yet.
     let transferQueue = [];
+    let lastCopyRequest = null;
 
     function showProgressModal() {
         progressMinimized = false;
@@ -9067,6 +9130,8 @@ HTML_TEMPLATE = """
         progressModalVisible = true;
         document.getElementById('cancelProgressBtn').style.display = 'block';
         document.getElementById('closeProgressBtn').style.display = 'none';
+        let resumeBtn = document.getElementById('resumeCopyBtn');
+        if (resumeBtn) resumeBtn.style.display = 'none';
         document.getElementById('timeTakenDiv').style.display = 'none';
         document.getElementById('cardWarningBox').style.display = 'none';
         document.getElementById('inlineNotify').style.display = 'none';
@@ -9667,6 +9732,7 @@ HTML_TEMPLATE = """
                 // The primary button is the way back into a minimized dialog;
                 // it stays «بدء النسخ» while idle.
                 transferRunning = (data.status === 'copying');
+                syncResumeButton(data);
                 let barLabel = document.getElementById('barActionLabel');
                 if (barLabel) {
                     if (transferRunning) {
@@ -9880,6 +9946,8 @@ HTML_TEMPLATE = """
             hideAppToast();
             document.getElementById('cancelProgressBtn').disabled = false;
             document.getElementById('modalTitle').innerText = 'العملية قيد التنفيذ...';
+            let resumeBtn = document.getElementById('resumeCopyBtn');
+            if (resumeBtn) resumeBtn.style.display = 'none';
         }).catch(()=>{});
     }
 </script>
@@ -11614,7 +11682,7 @@ def start_transfer():
         ACTIVE_THREAD = threading.Thread(
             target=copy_thread_task,
             args=(paths, dest, set(p for p in data.get('excludes', []) if p),
-                  groups, verify, verify_content),
+                  groups, verify, verify_content, bool(data.get('resume'))),
             daemon=True)
         ACTIVE_THREAD.start()
     return jsonify({'success': True})
