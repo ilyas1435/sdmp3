@@ -203,6 +203,12 @@ byte-identical (DFS pre-order + `natural_sort_key`) and stay single-threaded.
   the rows — the same facts twice. Every terminal state now blanks
   `#currentFile` (`data.status !== 'copying'`), so the icon rows are all the user
   reads. The same `report` renderer also serves the card check.
+  **Every duration in a row goes through `humanDuration(seconds)`** — the same
+  wording as the server's `_format_duration` («1 ساعة و 50 دقيقة و 39 ثانية»),
+  shortest form for whole minutes/hours. The copy row used to print
+  `copy_seconds + ' ث'`, so a long copy ended with «6639 ث», a number the user
+  had to divide in their head. Never print raw seconds for anything over a
+  minute; sub-minute values (a 0.2 s verify, a 3 s flush) stay seconds.
 - **Card speed probe**: before a copy whose total is ≥ `CARD_SPEED_PROBE_MIN_BYTES`
   (48 MB), the worker writes `CARD_SPEED_PROBE_MB` (8 MB) sequentially with one
   end flush (`probe_card_speed`) and stores `card_mbps`; below `SLOW_CARD_MBPS`
@@ -379,16 +385,19 @@ three `<section class="section">` blocks separated by a hairline (`.section + .s
   plus one row clear). The folder-scope *options* are still in
   `#searchScopeModal` (see «Search scope»).
   The sort row carries **«تحديد الكل»** (`#selectAllBtn`,
-  `toggleSelectAllInView()`) at its end (`margin-inline-start:auto`, the row
-  wraps instead of clipping on a narrow phone). It selects **the rows the
-  browser is showing right now** — folder rows included, because a selected
-  folder already carries its subtree — and never walks the disk; the same
-  function serves the search view, since both render through
-  `appendItemRows()` → `itemRowHtml()`. When every shown row is selected it
-  becomes «إلغاء التحديد» (`aria-pressed`, the `btn-outline.is-open` look) and
-  clears them; `syncSelectAllButton()` runs from `refreshCheckboxStates()` and
-  `appendItemRows()` (including the empty-folder branch) so the label can never
-  disagree with the tree.
+  `toggleSelectAllInView()`) **directly beside the sort control** — the group is
+  `«ترتيب حسب:» + #sourceSort + button`, 11px each with tight padding, because the
+  label at 12px was eating a sixth of the row for two words and the select was
+  desktop-sized. The select's colours/size come from CSS
+  (`.browser-sort > select`), never from an inline `style=`, and the row wraps
+  instead of clipping on a narrow phone. It selects **the rows the browser is
+  showing right now** — folder rows included, because a selected folder already
+  carries its subtree — and never walks the disk; the same function serves the
+  search view, since both render through `appendItemRows()` → `itemRowHtml()`.
+  When every shown row is selected it becomes «إلغاء التحديد» (`aria-pressed`,
+  the `btn-outline.is-open` look) and clears them; `syncSelectAllButton()` runs
+  from `refreshCheckboxStates()` and `appendItemRows()` (including the empty-folder
+  branch) so the label can never disagree with the tree.
   `#treeContainer` has a **fixed height** (`.tree { height: clamp(320px, 54vh,
   560px) }`), not a content-driven one: without it a search result set of a few
   rows collapsed the browser to a sliver and every folder open resized the page.

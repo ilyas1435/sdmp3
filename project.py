@@ -3181,15 +3181,22 @@ HTML_TEMPLATE = """
            beneath. Search sits directly above the results. */
         .browser-head { border:1px solid var(--field-line); border-bottom:0; border-radius:10px 10px 0 0;
             background:var(--surface-field); }
-        .browser-sort { display:flex; align-items:center; gap:8px; padding:6px 11px;
-            font-size:calc(12px * var(--font-scale)); color:var(--text-muted);
+        .browser-sort { display:flex; align-items:center; gap:6px; padding:5px 9px;
+            font-size:calc(11px * var(--font-scale)); color:var(--text-muted);
             border-bottom:1px solid var(--field-line); flex-wrap:wrap; }
-        /* Select-all sits opposite the sort control: it acts on the rows below,
-           so it belongs to the list header, not to the action bar. */
-        .browser-sort .select-all-btn { margin-inline-start:auto; display:inline-flex;
-            align-items:center; gap:6px; padding:5px 10px; min-height:32px;
-            font-size:calc(12px * var(--font-scale)); }
-        .browser-sort .select-all-btn .icon { width:14px; height:14px; color:var(--accent); }
+        /* «ترتيب حسب» + its select + «تحديد الكل» are one compact group: the
+           label was eating a sixth of the row for two words, and the select was
+           sized for a desktop. Both are 11px now and the button follows the
+           select instead of being pushed to the far edge. */
+        .browser-sort > span { font-size:calc(11px * var(--font-scale));
+            font-weight:600; white-space:nowrap; }
+        .browser-sort > select { background:var(--bg); color:var(--text);
+            border:1px solid var(--border); border-radius:6px; padding:2px 6px;
+            font-size:calc(11px * var(--font-scale)); max-width:44vw; }
+        .browser-sort .select-all-btn { display:inline-flex; align-items:center; gap:5px;
+            padding:4px 8px; min-height:28px;
+            font-size:calc(11px * var(--font-scale)); }
+        .browser-sort .select-all-btn .icon { width:13px; height:13px; color:var(--accent); }
         .browser-sort .select-all-btn:disabled { opacity:.5; }
         /* Input + two icon buttons on one line. The magnifier button is gone:
            Enter runs the search, so a third control was only stealing width
@@ -3978,8 +3985,8 @@ HTML_TEMPLATE = """
              results, so typing never leaves the input far from them. -->
         <div class="browser-head">
             <div class="browser-sort">
-                <span style="font-weight:600;">ترتيب حسب:</span>
-                <select id="sourceSort" style="background:var(--bg); color:var(--text); border:1px solid var(--border); border-radius:6px; padding:3px 8px; font-size:calc(12px * var(--font-scale));">
+                <span>ترتيب حسب:</span>
+                <select id="sourceSort">
                     <option value="name">الاسم</option>
                     <option value="date_desc">التاريخ (الأحدث أولاً)</option>
                     <option value="date_asc">التاريخ (الأقدم أولاً)</option>
@@ -9572,6 +9579,22 @@ HTML_TEMPLATE = """
         box.style.display = 'flex';
     }
 
+    // Same wording as the server's `_format_duration` («1 ساعة و 50 دقيقة و 39
+    // ثانية»). The report used to print raw seconds — «6639 ث» is not a number
+    // any human reads; it is a number that has to be divided first.
+    function humanDuration(seconds) {
+        let total = Math.round(Number(seconds) || 0);
+        if (!isFinite(total) || total < 0) total = 0;
+        let hours = Math.floor(total / 3600);
+        let mins = Math.floor((total % 3600) / 60);
+        let secs = total % 60;
+        let parts = [];
+        if (hours) parts.push(hours + ' ساعة');
+        if (mins) parts.push(mins + ' دقيقة');
+        if (secs || !parts.length) parts.push(secs + ' ثانية');
+        return parts.join(' و ');
+    }
+
     function buildTransferReport(data) {
         let action = data.action || '';
         let isCopy = action === 'copy';
@@ -9605,7 +9628,7 @@ HTML_TEMPLATE = """
             // Copy time and average speed share one row: they are the two halves
             // of the same honest statement ("how fast was the card").
             let speed = data.avg_mbps ? data.avg_mbps + ' MB/s' : '';
-            let copyLine = [data.copy_seconds ? data.copy_seconds + ' ث' : '', speed]
+            let copyLine = [data.copy_seconds ? humanDuration(data.copy_seconds) : '', speed]
                 .filter(Boolean).join(' · ');
             rows.push(reportRow('ico-bolt', 'النسخ', copyLine));
         } else if (data.time_taken) {
@@ -9630,7 +9653,7 @@ HTML_TEMPLATE = """
                 value = (data.verified || 0) + '/' + data.verify_total
                     + ' — ' + data.verify_failed.length + ' مخالف';
             }
-            if (data.verify_seconds) value += ' · ' + data.verify_seconds + ' ث';
+            if (data.verify_seconds) value += ' · ' + humanDuration(data.verify_seconds);
             let verifyLabel = data.verify_mode === 'content'
                 ? 'مقارنة المحتوى (SHA-256)' : 'التحقق من الحجم';
             rows.push(reportRow('ico-shield', verifyLabel, value, tone));

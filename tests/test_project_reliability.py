@@ -1238,6 +1238,16 @@ class PageControlsTests(unittest.TestCase):
         self.assertIn('function syncSelectAllButton()', self.html)
         self.assertEqual(self.html.count('<script>'), 1)
 
+    def test_report_prints_a_human_duration_never_raw_seconds(self):
+        self.assertIn('function humanDuration(', self.html)
+        self.assertNotIn("data.copy_seconds + ' ث'", self.html)
+        self.assertNotIn("data.verify_seconds + ' ث'", self.html)
+
+    def test_sort_row_has_no_hardcoded_inline_colours(self):
+        # The select used to carry its own inline colours and font size; it is
+        # styled from the theme tokens in CSS now.
+        self.assertNotIn('id="sourceSort" style=', self.html)
+
     def test_page_offers_the_resume_button_and_request(self):
         self.assertIn('id="resumeCopyBtn"', self.html)
         self.assertIn('function resumeCopy()', self.html)
