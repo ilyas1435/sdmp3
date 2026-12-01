@@ -110,6 +110,11 @@ byte-identical (DFS pre-order + `natural_sort_key`) and stay single-threaded.
   doubled the FUSE round-trips. It returns `(tasks, total_files, total_bytes,
   skipped)`; `skipped` reports unreadable source folders instead of dropping them
   silently (`except Exception: pass`).
+- **`natural_sort_key()` converts only `isdecimal()` chunks.** `'³'`/`'²'` report
+  `isdigit()` True but `int('³')` raises `ValueError`, so a single folder named
+  e.g. `درجة 10³` killed the whole copy **during planning** — before
+  «copy start» — with «invalid literal for int() with base 10: '³'». Any numeric
+  parse of a user-supplied name must use `isdecimal()` (or a guarded `int()`).
 - **Copy groups** (`groups: [{name, paths}]` on `/transfer/start`): one or more
   FAT-legal parent folder paths, each created inside the destination *first*, then
   the roots assigned to it are copied inside it. The worker plans each group as its

@@ -695,7 +695,10 @@ def removable_sd():
 
 
 def natural_sort_key(text):
-    return [int(c) if c.isdigit() else c.lower() for c in re.split(r'(\d+)', text)]
+    # isdecimal(), not isdigit(): '³' and '²' report isdigit() True but int()
+    # rejects them, and one such file name killed a whole copy at planning time
+    # with "invalid literal for int()". Only decimal chunks are ever converted.
+    return [int(c) if c.isdecimal() else c.lower() for c in re.split(r'(\d+)', text)]
 
 def storage_kind(mount_point):
     """'sdcard', 'usb' or None for an external /storage/XXXX-XXXX volume.

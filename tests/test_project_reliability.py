@@ -1666,5 +1666,44 @@ class ResumeCopyTests(unittest.TestCase):
             self.assertEqual(fh.read(), b'B' * 16)
 
 
+class NaturalSortKeyTests(unittest.TestCase):
+    """Superscript digits (³, ²) are isdigit() but not parseable by int()."""
+
+    def test_superscript_digits_do_not_raise(self):
+        self.assertEqual(project.natural_sort_key('شرح 10³'), ['شرح ', 10, '³'])
+
+    def test_numbers_still_sort_naturally(self):
+        names = ['10', '2', '1']
+        self.assertEqual(sorted(names, key=project.natural_sort_key),
+                         ['1', '2', '10'])
+
+    def test_copy_plans_a_folder_name_with_a_superscript_digit(self):
+        with tempfile.TemporaryDirectory() as tempdir:
+            source = os.path.join(tempdir, 'مصدر')
+            folder = os.path.join(source, 'درجة 10³')
+            destination = os.path.join(tempdir, 'destination')
+            os.makedirs(folder)
+            os.makedirs(destination)
+            track = os.path.join(folder, '01 درس.mp3')
+            with open(track, 'wb') as fh:
+                fh.write(b'audio')
+            project.reset_state()
+            try:
+                with mock.patch.object(project, 'has_enough_space', return_value=True), \
+                        mock.patch.object(project, 'acquire_wakelock'), \
+                        mock.patch.object(project, 'release_wakelock'), \
+                        mock.patch.object(project, 'invalidate_cache_for_path'):
+                    project.copy_thread_task([source], destination, verify=True)
+                    snapshot = project.get_state_snapshot()
+            finally:
+                project.reset_state()
+
+            self.assertEqual(snapshot['status'], 'done', snapshot)
+            self.assertEqual(snapshot['copied'], 1, snapshot)
+            out = os.path.join(destination, 'مصدر', 'درجة 10³', '01 درس.mp3')
+            with open(out, 'rb') as fh:
+                self.assertEqual(fh.read(), b'audio')
+
+
 if __name__ == '__main__':
     unittest.main()
