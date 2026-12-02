@@ -385,15 +385,19 @@ three `<section class="section">` blocks separated by a hairline (`.section + .s
   plus one row clear). The folder-scope *options* are still in
   `#searchScopeModal` (see «Search scope»).
   The sort row carries **«تحديد الكل»** (`#selectAllBtn`,
-  `toggleSelectAllInView()`) **directly beside the sort control** — the group is
-  `«ترتيب حسب:» + #sourceSort + button`, 11px each with tight padding, because the
-  label at 12px was eating a sixth of the row for two words and the select was
-  desktop-sized. The select's colours/size come from CSS
-  (`.browser-sort > select`), never from an inline `style=`, and the row wraps
-  instead of clipping on a narrow phone. It selects **the rows the browser is
-  showing right now** — folder rows included, because a selected folder already
-  carries its subtree — and never walks the disk; the same function serves the
-  search view, since both render through `appendItemRows()` → `itemRowHtml()`.
+  `toggleSelectAllInView()`) **at the far left**, pushed there by
+  `margin-inline-start:auto`, while `«ترتيب حسب:» + #sourceSort` stay together on
+  the right. Everything is 11px with tight padding (`5px 9px` row, `2px 6px`
+  select, `4px 8px` button), because the label at 12px was eating a sixth of the
+  row for two words and the select was desktop-sized. The option labels are short
+  («الاسم» / «الأحدث أولاً» / «الأقدم أولاً») and the select is capped at
+  `min(42vw, 150px)`, so it is no longer twice as long as the button beside it.
+  Its colours/size come from CSS (`.browser-sort > select`), never from an inline
+  `style=`, and the row wraps instead of clipping on a narrow phone. It selects
+  **the rows the browser is showing right now** — folder rows included, because a
+  selected folder already carries its subtree — and never walks the disk; the same
+  function serves the search view, since both render through
+  `appendItemRows()` → `itemRowHtml()`.
   When every shown row is selected it becomes «إلغاء التحديد» (`aria-pressed`,
   the `btn-outline.is-open` look) and clears them; `syncSelectAllButton()` runs
   from `refreshCheckboxStates()` and `appendItemRows()` (including the empty-folder
@@ -838,6 +842,22 @@ mutation returns the new list so client and file cannot drift.
   network-bound, and chunks land in numbered `chunk_XXX.mp3` files, so the merge
   order — and therefore playback order — is unchanged. This is the only place
   concurrency is welcome; the copy engine stays single-threaded.
+- **Every chunk has a deadline, and Cancel is polled every second.** edge-tts
+  waits on its websocket with no timeout of its own, so a dropped connection used
+  to freeze a long index at «تم 5 من 7 جزء»: no error, no finish, and Cancel did
+  nothing because the loop only checked it *after* a chunk completed.
+  `synthesize_chunk_mp3(..., timeout=)` wraps `communicate.save()` in
+  `asyncio.wait_for`, `synthesize_chunk_with_retry()` gives a chunk
+  `TTS_CHUNK_ATTEMPTS` (2) tries, and `chunk_timeout(text)` is
+  `max(90, min(300, 60 + len/25))` seconds. The pool is drained with
+  `futures_wait(pending, timeout=1)`, so `is_cancelled()` lands within a second;
+  each future also carries an outer deadline (`chunk_timeout * attempts +
+  TTS_CHUNK_GRACE`) that ends the run with «فشل توليد الجزء N من M: انتهت المهلة
+  بدون رد من الشبكة» even if a thread never returns. While waiting, the line
+  reads «… — بانتظار الشبكة (N ث)» after 10 s and `touch_progress()` keeps the
+  heartbeat alive. A failed run goes through
+  `finish_transfer('error', 'تعذر إنشاء الفهرس الصوتي: …', extra={'log': …})`, so
+  the dialog shows the reason and `time_taken` proves the run ended.
 - `combine_mp3_chunks()` runs through `_run_ffmpeg()`, which heartbeats and makes
   Cancel effective mid-merge; a cancelled/failed merge deletes its partial MP3.
   It calls `setup_tts_cache()` itself, so it also works outside a TTS run.

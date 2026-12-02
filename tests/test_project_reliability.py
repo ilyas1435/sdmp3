@@ -1248,6 +1248,18 @@ class PageControlsTests(unittest.TestCase):
         # styled from the theme tokens in CSS now.
         self.assertNotIn('id="sourceSort" style=', self.html)
 
+    def test_sort_row_pushes_select_all_to_the_far_left(self):
+        # «تحديد الكل» is the last control in the row: margin-inline-start:auto
+        # is what moves it away from the sort group (the far left in RTL).
+        self.assertIn('.browser-sort .select-all-btn { margin-inline-start:auto;', self.html)
+
+    def test_sort_options_are_short_enough_to_match_the_button(self):
+        # «التاريخ (الأحدث أولاً)» made the select twice as long as the button
+        # beside it; the row label already says the list is sorted by date.
+        self.assertNotIn('التاريخ (الأحدث أولاً)', self.html)
+        self.assertNotIn('التاريخ (الأقدم أولاً)', self.html)
+        self.assertIn('max-width:min(42vw, 150px)', self.html)
+
     def test_page_offers_the_resume_button_and_request(self):
         self.assertIn('id="resumeCopyBtn"', self.html)
         self.assertIn('function resumeCopy()', self.html)
@@ -1732,6 +1744,103 @@ class NaturalSortKeyTests(unittest.TestCase):
             out = os.path.join(destination, 'مصدر', 'درجة 10³', '01 درس.mp3')
             with open(out, 'rb') as fh:
                 self.assertEqual(fh.read(), b'audio')
+
+
+class TtsResilienceTests(unittest.TestCase):
+    """A long index must never freeze silently at «تم 5 من 7 جزء»."""
+
+    def setUp(self):
+        project.reset_state(status='copying', action='tts', start_time=time.time())
+
+    def tearDown(self):
+        project.reset_state()
+
+    def test_chunk_timeout_grows_with_text_and_stays_bounded(self):
+        short = project.chunk_timeout('')
+        long_chunk = project.chunk_timeout('x' * 3000)
+        huge = project.chunk_timeout('x' * 200000)
+        self.assertGreaterEqual(short, project.TTS_CHUNK_TIMEOUT_MIN)
+        self.assertGreater(long_chunk, short)
+        self.assertLessEqual(huge, project.TTS_CHUNK_TIMEOUT_MAX)
+
+    def test_network_call_is_bounded_by_a_deadline(self):
+        # The fake transport accepts the connection and then never answers,
+        # which is exactly what a dropped Edge socket looks like.
+        calls = []
+
+        class NeverAnswers:
+            def __init__(self, *args, **kwargs):
+                calls.append(args)
+
+            async def save(self, path):
+                await __import__('asyncio').sleep(30)
+
+        fake = type('FakeEdge', (), {'Communicate': NeverAnswers})
+        with mock.patch.object(project, 'edge_tts', fake):
+            started = time.time()
+            with self.assertRaises(Exception):
+                project.synthesize_chunk_mp3('نص', 'ar-EG-SalmaNeural', '+0%',
+                                             os.path.join(project.TTS_CACHE_DIR, 'chunk_x.mp3'),
+                                             timeout=0.2)
+            self.assertLess(time.time() - started, 5)
+        self.assertEqual(len(calls), 1)
+
+    def test_a_stalled_chunk_ends_the_run_with_a_named_error(self):
+        release = threading.Event()
+
+        def stalled(text, voice, rate, path, attempts=None):
+            release.wait(30)
+            raise RuntimeError('مهلة')
+
+        worker = threading.Thread(
+            target=project.tts_thread_task,
+            args=('نص طويل بعض الشيء لتقسيمه إلى أجزاء', 'ar-EG-SalmaNeural', '+0%',
+                  'JOC_Test.mp3', 6),
+            daemon=True)
+        with mock.patch.object(project, 'EDGE_TTS_AVAILABLE', True), \
+                mock.patch.object(project, 'WAKELOCK_ENABLED', False), \
+                mock.patch.object(project, 'synthesize_chunk_with_retry', stalled), \
+                mock.patch.object(project, 'chunk_timeout', lambda text: 0.05), \
+                mock.patch.object(project, 'TTS_CHUNK_GRACE', 0.2):
+            started = time.time()
+            worker.start()
+            worker.join(15)
+            elapsed = time.time() - started
+            release.set()
+        snapshot = project.get_state_snapshot()
+        self.assertFalse(worker.is_alive(), 'the TTS worker stayed blocked forever')
+        self.assertLess(elapsed, 10)
+        self.assertEqual(snapshot['status'], 'error', snapshot)
+        self.assertIn('الجزء', snapshot['log'])
+        self.assertIn('تعذر إنشاء الفهرس الصوتي', snapshot['file'])
+        self.assertTrue(snapshot['time_taken'])
+
+    def test_cancel_lands_while_a_chunk_is_waiting(self):
+        release = threading.Event()
+        entered = threading.Event()
+
+        def stalled(text, voice, rate, path, attempts=None):
+            entered.set()
+            release.wait(30)
+            raise RuntimeError('مهلة')
+
+        worker = threading.Thread(
+            target=project.tts_thread_task,
+            args=('نص طويل بعض الشيء لتقسيمه إلى أجزاء', 'ar-EG-SalmaNeural', '+0%',
+                  'JOC_Test.mp3', 6),
+            daemon=True)
+        with mock.patch.object(project, 'EDGE_TTS_AVAILABLE', True), \
+                mock.patch.object(project, 'WAKELOCK_ENABLED', False), \
+                mock.patch.object(project, 'synthesize_chunk_with_retry', stalled):
+            worker.start()
+            self.assertTrue(entered.wait(5), 'the worker never reached the network call')
+            project.set_state(cancel=True)
+            worker.join(10)
+            alive = worker.is_alive()
+            release.set()
+        snapshot = project.get_state_snapshot()
+        self.assertFalse(alive, 'Cancel did nothing while a chunk was waiting')
+        self.assertEqual(snapshot['status'], 'cancelled', snapshot)
 
 
 class ResumeAfterErrorTests(unittest.TestCase):

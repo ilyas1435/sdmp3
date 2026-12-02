@@ -18,7 +18,7 @@ import heapq
 import stat
 import uuid
 import zipfile
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor, wait as futures_wait
 from collections import deque
 from werkzeug.exceptions import HTTPException
 from flask import Flask, render_template_string, request, jsonify, send_file
@@ -2897,6 +2897,23 @@ TTS_RATES = ('+0%', '-10%', '-20%', '+10%', '+20%')
 # files, so synthesising several at once cannot change the merge order.
 TTS_PARALLEL_CHUNKS = 4
 
+# One chunk is one websocket round trip, and edge-tts sets no deadline of its
+# own: a socket that stops answering blocked the worker forever, so the run sat
+# at «تم 5 من 7 جزء» with no error and a Cancel that never landed. These bounds
+# are generous (a 3 000-character chunk normally answers in well under a minute)
+# and only exist to turn a dead connection into a reported failure.
+TTS_CHUNK_TIMEOUT_MIN = 90
+TTS_CHUNK_TIMEOUT_MAX = 300
+TTS_CHUNK_ATTEMPTS = 2
+# Extra slack on top of a chunk's own budget before the run declares the chunk
+# dead even if its thread never returned at all.
+TTS_CHUNK_GRACE = 30
+
+def chunk_timeout(text):
+    """Seconds one chunk may spend on the network. Longer text, longer bound."""
+    return max(TTS_CHUNK_TIMEOUT_MIN,
+               min(TTS_CHUNK_TIMEOUT_MAX, 60 + len(text or '') / 25))
+
 def _cut_at_word_boundary(text, limit):
     """Split text at limit, ending on a complete word.
 
@@ -2947,12 +2964,49 @@ def chunk_index_text(index_text, max_chars=1800):
         chunks.append(current.rstrip())
     return chunks or [""]
 
-def synthesize_chunk_mp3(text, voice, rate, out_path):
-    """Synthesize one chunk with Edge TTS and save MP3 to out_path."""
+def synthesize_chunk_mp3(text, voice, rate, out_path, timeout=None):
+    """Synthesize one chunk with Edge TTS and save MP3 to out_path.
+
+    `timeout` bounds the network round trip. edge-tts itself waits on its
+    websocket with no deadline, which is what froze a long index mid-way; the
+    call is wrapped in asyncio.wait_for so a dead socket raises instead of
+    blocking the worker thread for good.
+    """
     async def _run():
         communicate = edge_tts.Communicate(text or " ", voice=voice, rate=rate)
         await communicate.save(out_path)
-    asyncio.run(_run())
+    try:
+        if timeout:
+            asyncio.run(asyncio.wait_for(_run(), timeout))
+        else:
+            asyncio.run(_run())
+    except BaseException:
+        # A half-written chunk would be merged into the final MP3 as noise.
+        try:
+            if os.path.exists(out_path):
+                os.remove(out_path)
+        except OSError:
+            pass
+        raise
+
+def synthesize_chunk_with_retry(text, voice, rate, out_path, attempts=None):
+    """Generate one chunk, retrying a dropped connection once.
+
+    Retrying inside the pool worker keeps the chunk's position in the merge
+    order; the last error is raised so the caller can name the failing chunk.
+    """
+    attempts = max(1, int(attempts or TTS_CHUNK_ATTEMPTS))
+    timeout = chunk_timeout(text)
+    last = None
+    for _attempt in range(attempts):
+        try:
+            synthesize_chunk_mp3(text, voice, rate, out_path, timeout=timeout)
+            return
+        except TransferCancelled:
+            raise
+        except Exception as e:
+            last = e
+    raise last if last is not None else RuntimeError('فشل توليد الجزء')
 
 def _run_ffmpeg(cmd, cancel_check=None, max_seconds=1800):
     """Run ffmpeg while keeping the progress heartbeat alive.
@@ -3184,18 +3238,19 @@ HTML_TEMPLATE = """
         .browser-sort { display:flex; align-items:center; gap:6px; padding:5px 9px;
             font-size:calc(11px * var(--font-scale)); color:var(--text-muted);
             border-bottom:1px solid var(--field-line); flex-wrap:wrap; }
-        /* «ترتيب حسب» + its select + «تحديد الكل» are one compact group: the
-           label was eating a sixth of the row for two words, and the select was
-           sized for a desktop. Both are 11px now and the button follows the
-           select instead of being pushed to the far edge. */
+        /* «ترتيب حسب» + its select on the right, «تحديد الكل» pushed to the far
+           left: the button is the last thing in the row (the list header's
+           action), while the sort controls stay together. The option labels are
+           short so the select is no wider than the button beside it. */
         .browser-sort > span { font-size:calc(11px * var(--font-scale));
             font-weight:600; white-space:nowrap; }
         .browser-sort > select { background:var(--bg); color:var(--text);
             border:1px solid var(--border); border-radius:6px; padding:2px 6px;
-            font-size:calc(11px * var(--font-scale)); max-width:44vw; }
-        .browser-sort .select-all-btn { display:inline-flex; align-items:center; gap:5px;
-            padding:4px 8px; min-height:28px;
-            font-size:calc(11px * var(--font-scale)); }
+            font-size:calc(11px * var(--font-scale)); min-width:0;
+            max-width:min(42vw, 150px); text-overflow:ellipsis; }
+        .browser-sort .select-all-btn { margin-inline-start:auto;
+            display:inline-flex; align-items:center; gap:5px; padding:4px 8px;
+            min-height:28px; font-size:calc(11px * var(--font-scale)); }
         .browser-sort .select-all-btn .icon { width:13px; height:13px; color:var(--accent); }
         .browser-sort .select-all-btn:disabled { opacity:.5; }
         /* Input + two icon buttons on one line. The magnifier button is gone:
@@ -3988,8 +4043,8 @@ HTML_TEMPLATE = """
                 <span>ترتيب حسب:</span>
                 <select id="sourceSort">
                     <option value="name">الاسم</option>
-                    <option value="date_desc">التاريخ (الأحدث أولاً)</option>
-                    <option value="date_asc">التاريخ (الأقدم أولاً)</option>
+                    <option value="date_desc">الأحدث أولاً</option>
+                    <option value="date_asc">الأقدم أولاً</option>
                 </select>
                 <!-- Selects the rows the browser is showing right now; a folder
                      carries its whole subtree, so one tap covers the folder. -->
@@ -11491,22 +11546,46 @@ def tts_thread_task(index_text, voice, rate, out_name, chunk_size, obfuscate=Fal
         pool = ThreadPoolExecutor(max_workers=workers)
         try:
             futures = {
-                pool.submit(synthesize_chunk_mp3, chunk, voice, rate, path): i
+                pool.submit(synthesize_chunk_with_retry, chunk, voice, rate, path): i
                 for i, (chunk, path) in enumerate(zip(chunks, chunk_files), 1)
             }
-            for fut in as_completed(futures):
-                index = futures[fut]
-                try:
-                    fut.result()
-                except Exception as e:
-                    raise RuntimeError(f"فشل توليد الجزء {index}: {e}")
-                finished += 1
-                touch_progress()
-                set_state(copied=finished,
-                          progress=min(5 + int((finished / max(total, 1)) * 82), 88),
-                          file=f'الصوت: {voice_label} | تم {finished} من {total} جزء')
+            # One deadline per chunk, measured here as well: the per-request
+            # timeout inside the worker frees its socket, and this second bound
+            # guarantees the run ends even if a thread never returns at all.
+            deadlines = {fut: time.time() + chunk_timeout(chunk) * TTS_CHUNK_ATTEMPTS + TTS_CHUNK_GRACE
+                         for fut, chunk in zip(futures, chunks)}
+            pending = set(futures)
+            waiting_since = time.time()
+            while pending:
+                # Polls every second so Cancel lands during a slow network wait,
+                # not only after the next chunk happens to finish.
+                done, pending = futures_wait(pending, timeout=1)
                 if is_cancelled():
                     raise TransferCancelled()
+                for fut in sorted(done, key=lambda f: futures[f]):
+                    index = futures[fut]
+                    try:
+                        fut.result()
+                    except Exception as e:
+                        raise RuntimeError(f"فشل توليد الجزء {index} من {total}: {e}")
+                    finished += 1
+                    touch_progress()
+                    set_state(copied=finished,
+                              progress=min(5 + int((finished / max(total, 1)) * 82), 88),
+                              file=f'الصوت: {voice_label} | تم {finished} من {total} جزء')
+                if done:
+                    waiting_since = time.time()
+                    continue
+                touch_progress()
+                overdue = [f for f in pending if deadlines[f] < time.time()]
+                if overdue:
+                    index = futures[overdue[0]]
+                    raise RuntimeError(
+                        'فشل توليد الجزء {} من {}: انتهت المهلة بدون رد من الشبكة'.format(index, total))
+                idle = int(time.time() - waiting_since)
+                if idle >= 10:
+                    set_state(file='الصوت: {} | تم {} من {} جزء — بانتظار الشبكة ({} ث)'.format(
+                        voice_label, finished, total, idle))
         finally:
             # Never wait for the remaining chunks after a cancel or an error.
             pool.shutdown(wait=False, cancel_futures=True)
@@ -11531,7 +11610,11 @@ def tts_thread_task(index_text, voice, rate, out_name, chunk_size, obfuscate=Fal
     except TransferCancelled:
         finish_transfer('cancelled', 'تم إلغاء تحويل الفهرس إلى MP3.')
     except Exception as e:
-        set_state(status='error', log=str(e))
+        # A failure must be readable in the dialog, not a silent freeze: `log`
+        # carries the reason, `file` the same sentence, and `time_taken` proves
+        # the run actually ended.
+        finish_transfer('error', 'تعذر إنشاء الفهرس الصوتي: {}'.format(e),
+                        extra={'log': str(e), 'phase': 'error'})
     finally:
         release_wakelock()
         # Chunks are inputs only. Leaving them behind filled /data with a copy
