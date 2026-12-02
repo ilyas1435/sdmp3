@@ -5951,7 +5951,13 @@ HTML_TEMPLATE = """
     // A `.zip` is unpacked automatically on copy, so it gets its own glyph in
     // every list that shows files (tree, search, picker, selection).
     function fileIcon(name) {
-        return String(name || '').toLowerCase().endsWith('.zip') ? iconZip : iconFile;
+        return isZipRoot(name) ? iconZip : iconFile;
+    }
+    // A selected `.zip` is unpacked into a folder named after the archive, so
+    // for copy order it is a root exactly like a directory — the selected list
+    // lets the user move it with the same arrows.
+    function isZipRoot(name) {
+        return String(name || '').toLowerCase().endsWith('.zip');
     }
     const iconEdit = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>`;
     const iconTrash = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path><path d="M10 11v6"></path><path d="M14 11v6"></path><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path></svg>`;
@@ -7739,24 +7745,28 @@ HTML_TEMPLATE = """
     }
 
     // The selected-items list *is* the copy queue: `paths` is sent in Map order,
-    // so swapping two folder positions here swaps them in `/transfer/start`.
-    // Only folders move — a folder keeps DFS + natural sort inside it, and the
-    // file rows keep their slots so nothing else jumps around.
-    function moveFolderInOrder(path, delta) {
+    // so swapping two root positions here swaps them in `/transfer/start`.
+    // A root is a folder **or** a selected `.zip` (it becomes a folder when it
+    // is unpacked). Only roots move — a folder keeps DFS + natural sort inside
+    // it, and the plain file rows keep their slots so nothing else jumps around.
+    function moveRootInOrder(path, delta) {
+        function isRoot(p) { return selectedPaths.get(p) || isZipRoot(p); }
         let keys = Array.from(selectedPaths.keys());
-        let folders = keys.filter(function(p) { return selectedPaths.get(p); });
-        let at = folders.indexOf(path);
+        let roots = keys.filter(isRoot);
+        let at = roots.indexOf(path);
         let to = at < 0 ? -1 : at + (delta < 0 ? -1 : 1);
-        if (at < 0 || to < 0 || to >= folders.length) return;
-        let swapped = folders.slice();
+        if (at < 0 || to < 0 || to >= roots.length) return;
+        let swapped = roots.slice();
         let held = swapped[at];
         swapped[at] = swapped[to];
         swapped[to] = held;
         let next = new Map();
         let cursor = 0;
         keys.forEach(function(p) {
-            if (selectedPaths.get(p)) {
-                next.set(swapped[cursor], true);
+            if (isRoot(p)) {
+                let moved = swapped[cursor];
+                // Keep the isDir flag of the element that lands in this slot.
+                next.set(moved, !!selectedPaths.get(moved));
                 cursor += 1;
             } else {
                 next.set(p, false);
@@ -7812,17 +7822,20 @@ HTML_TEMPLATE = """
         bulkBar.appendChild(clearButton);
         list.appendChild(bulkBar);
 
-        // A folder's position here is its position in the copy queue, so the
-        // numbers are folder-only (1..N): files are copied at their list spot
-        // but keep the folder's own natural order inside it.
-        let folderOrder = pathsArray.filter(function(p) { return selectedPaths.get(p); });
-        let folderIndex = new Map();
-        folderOrder.forEach(function(p, i) { folderIndex.set(p, i); });
-        let folderCount = folderOrder.length;
-        if (folderCount > 1) {
+        // A root's position here is its position in the copy queue, so the
+        // numbers cover folders **and selected .zip archives** (1..N, an archive
+        // is unpacked into a folder). Plain files are copied at their list spot
+        // but keep the folder's own natural order, so they get no number.
+        let orderedRoots = pathsArray.filter(function(p) {
+            return selectedPaths.get(p) || isZipRoot(p);
+        });
+        let rootIndex = new Map();
+        orderedRoots.forEach(function(p, i) { rootIndex.set(p, i); });
+        let rootCount = orderedRoots.length;
+        if (rootCount > 1) {
             let hint = document.createElement('div');
             hint.className = 'inline-note order-hint';
-            hint.textContent = 'ترتيب المجلدات هو ترتيب النسخ — استخدم سهمَي الترتيب لتحريك مجلد.';
+            hint.textContent = 'ترتيب المجلدات والأرشيفات (zip) هو ترتيب النسخ — استخدم سهمَي الترتيب لتحريك عنصر.';
             list.appendChild(hint);
         }
 
@@ -7896,24 +7909,24 @@ HTML_TEMPLATE = """
             chip.appendChild(chipLabel);
             meta.appendChild(chip);
 
-            if (isDir) {
+            if (isDir || isZipRoot(path)) {
                 // Two taps, not a drag: HTML5 drag & drop never fires on a
                 // touch screen, and this list is the queue the user is shaping.
-                let idx = folderIndex.has(path) ? folderIndex.get(path) : 0;
+                let idx = rootIndex.has(path) ? rootIndex.get(path) : 0;
                 let ctl = document.createElement('div');
                 ctl.className = 'order-ctl';
                 let numEl = document.createElement('span');
                 numEl.className = 'order-num';
                 numEl.textContent = String(idx + 1);
-                numEl.title = 'ترتيب النسخ: ' + (idx + 1) + ' من ' + folderCount;
+                numEl.title = 'ترتيب النسخ: ' + (idx + 1) + ' من ' + rootCount;
                 numEl.setAttribute('aria-label', numEl.title);
                 ctl.appendChild(numEl);
                 ctl.appendChild(orderButton('ico-arrow-up',
                     'تقديم «' + itemName + '» في ترتيب النسخ',
-                    idx === 0, function() { moveFolderInOrder(path, -1); }));
+                    idx === 0, function() { moveRootInOrder(path, -1); }));
                 ctl.appendChild(orderButton('ico-arrow-down',
                     'تأخير «' + itemName + '» في ترتيب النسخ',
-                    idx === folderCount - 1, function() { moveFolderInOrder(path, 1); }));
+                    idx === rootCount - 1, function() { moveRootInOrder(path, 1); }));
                 meta.appendChild(ctl);
             }
             main.appendChild(meta);

@@ -1254,9 +1254,12 @@ class PageControlsTests(unittest.TestCase):
         self.assertIn('.browser-sort .select-all-btn { margin-inline-start:auto;', self.html)
 
     def test_selected_list_orders_folders_with_two_arrows(self):
-        # The selected-items list *is* the copy queue; a folder moves one step
-        # per tap because HTML5 drag & drop never fires on a touch screen.
-        self.assertIn('function moveFolderInOrder(path, delta)', self.html)
+        # The selected-items list *is* the copy queue; a root moves one step per
+        # tap because HTML5 drag & drop never fires on a touch screen. A selected
+        # .zip is a root too: it becomes a folder when it is unpacked.
+        self.assertIn('function moveRootInOrder(path, delta)', self.html)
+        self.assertIn('function isZipRoot(name)', self.html)
+        self.assertIn('if (isDir || isZipRoot(path)) {', self.html)
         self.assertIn('function orderButton(iconId, label, disabled, onClick)', self.html)
         self.assertIn('id="ico-arrow-up"', self.html)
         self.assertIn('id="ico-arrow-down"', self.html)
@@ -1814,6 +1817,20 @@ class CopyRootOrderTests(unittest.TestCase):
             os.path.join(self.a, '2.mp3'),
             os.path.join(self.a, '10.mp3'),
         ])
+
+    def test_a_selected_archive_is_ordered_like_a_folder(self):
+        archive = os.path.join(self.tempdir.name, 'pack.zip')
+        with zipfile.ZipFile(archive, 'w') as zf:
+            zf.writestr('inside.mp3', b'x')
+
+        tasks, _files, _bytes, skipped = project.plan_transfer([archive, self.a], self.dest)
+        self.assertEqual(skipped, [])
+        self.assertEqual([(os.path.basename(dst), kind) for _src, dst, kind in tasks[:3]],
+                         [('pack', 'dir'), ('pack', 'zip'), ('A', 'dir')])
+
+        tasks, _files, _bytes, _skipped = project.plan_transfer([self.a, archive], self.dest)
+        self.assertEqual([(os.path.basename(dst), kind) for _src, dst, kind in tasks[:3]],
+                         [('A', 'dir'), ('2.mp3', 'file'), ('10.mp3', 'file')])
 
     def test_a_group_segment_keeps_the_same_order(self):
         tasks, _files, _bytes, _skipped = project.plan_transfer([self.b, self.a], self.dest)

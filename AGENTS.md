@@ -542,17 +542,23 @@ a touch screen, and the phone is the target device.
   the server plans the roots in exactly that sequence (`plan_transfer()` no
   longer sorts its roots; ordering *inside* a folder stays DFS +
   `natural_sort_key`, which is the JOC playback order).
-- Every **folder** row renders `.order-ctl`: a number badge (`.order-num`, its
-  position among folders, 1..N) and two 26px arrow buttons
+- Every **root** row renders `.order-ctl`: a number badge (`.order-num`, its
+  position among roots, 1..N) and two 26px arrow buttons
   (`ico-arrow-up`/`ico-arrow-down`) through `orderButton(iconId, label, disabled,
-  onClick)`. The first folder's up and the last folder's down are `disabled`;
-  each button carries an `aria-label` («تقديم/تأخير «name» في ترتيب النسخ»).
-- `moveFolderInOrder(path, ±1)` swaps the folder with its **nearest neighbouring
-  folder** and rebuilds the Map, keeping non-folder keys (files) in their slots —
-  so a file never jumps because a folder moved. Only folders are ordered: a
-  folder still sorts its own contents naturally, and **files have no arrows**.
-- A one-line `.order-hint` appears when there are ≥ 2 folders:
-  «ترتيب المجلدات هو ترتيب النسخ — استخدم سهمَي الترتيب لتحريك مجلد.»
+  onClick)`. A **selected `.zip` is a root too** (`isZipRoot(path)`): it is
+  unpacked into a folder named after the archive, so it carries the same number
+  and arrows as a folder and can be placed first. The first root's up and the
+  last root's down are `disabled`; each button carries an `aria-label`
+  («تقديم/تأخير «name» في ترتيب النسخ»).
+- `moveRootInOrder(path, ±1)` swaps the root with its **nearest neighbouring
+  root** (folder or archive) and rebuilds the Map, keeping non-root keys (plain
+  files) in their slots — so a file never jumps because a root moved, and the
+  `isDir` flag of whatever lands in a slot is preserved. Only roots are ordered:
+  a folder still sorts its own contents naturally, and **plain files have no
+  arrows**.
+- A one-line `.order-hint` appears when there are ≥ 2 roots:
+  «ترتيب المجلدات والأرشيفات (zip) هو ترتيب النسخ — استخدم سهمَي الترتيب لتحريك
+  عنصر.»
 - `scheduleUiSave()` persists the Map order in `sdmp3_ui_state_v1` (the saved
   `paths` array is written in Map order), and `restoreUiState()` restores it —
   so a refresh keeps the queue, with no extra key.
