@@ -1259,7 +1259,7 @@ class PageControlsTests(unittest.TestCase):
         # .zip is a root too: it becomes a folder when it is unpacked.
         self.assertIn('function moveRootInOrder(path, delta)', self.html)
         self.assertIn('function isZipRoot(name)', self.html)
-        self.assertIn('if (isDir || isZipRoot(path)) {', self.html)
+        self.assertIn('let isRoot = isDir || isZipRoot(path);', self.html)
         self.assertIn('function orderButton(iconId, label, disabled, onClick)', self.html)
         self.assertIn('id="ico-arrow-up"', self.html)
         self.assertIn('id="ico-arrow-down"', self.html)
@@ -1267,17 +1267,36 @@ class PageControlsTests(unittest.TestCase):
         self.assertIn('.order-ctl { display:flex; flex-direction:column;', self.html)
         self.assertIn('.order-btn:active:not(:disabled) { transform:scale(.9);', self.html)
         self.assertNotIn('.order-num', self.html)
+        # The arrows are the first cell of the row (the far edge in RTL), before
+        # the row checkbox; a plain file keeps the empty slot so names align.
+        self.assertIn("row.appendChild(ctl);", self.html)
+        self.assertIn("slot.className = 'order-slot';", self.html)
 
-    def test_selected_row_uses_bare_chevron_and_glyph_remove(self):
-        # Same affordances as the source browser: the expand chevron is a bare
-        # glyph to the right of the folder icon, and «إزالة» is a small icon.
-        self.assertIn('top.insertBefore(browseToggle, top.firstChild);', self.html)
+    def test_selected_row_is_one_browser_like_line(self):
+        # The window now reads like the source browser: chevron, icon, name, chip,
+        # size and remove on one line, instead of a two-line card per item.
+        self.assertIn("row.appendChild(browseToggle);", self.html)
+        self.assertIn("browseToggle.className = 'selected-browse-toggle root'", self.html)
+        self.assertIn("slot.className = 'selected-row-chevron-slot';", self.html)
+        self.assertIn("iconEl.className = 'selected-row-icon';", self.html)
+        self.assertNotIn('.selected-row-top {', self.html)
+        self.assertNotIn('.selected-row-meta {', self.html)
         self.assertIn('.selected-browse-toggle { width:24px; height:24px; flex:0 0 24px; padding:0; border:0;',
                       self.html)
         self.assertIn('id="ico-remove"', self.html)
         self.assertIn("removeBtn.className = 'selected-remove';", self.html)
         self.assertIn("removeBtn.innerHTML = spriteIcon('ico-remove');", self.html)
         self.assertNotIn("removeBtn.textContent = 'إزالة'", self.html)
+
+    def test_bulk_bar_can_remove_the_ticked_rows_with_undo(self):
+        # One tap removes the ticked rows; the undo line keeps the mistake
+        # reversible without a confirm dialog between the user and the action.
+        self.assertIn("data-bulk-act', 'remove'", self.html)
+        self.assertIn('function removeBulkSelection(paths)', self.html)
+        self.assertIn('function undoBulkRemoval()', self.html)
+        self.assertIn('id="bulkUndo"', self.html)
+        self.assertIn("bulkUndoState = removed;", self.html)
+        self.assertIn('wanted[item.path] = item.index;', self.html)
 
     def test_unassigned_row_chip_is_an_icon_without_the_word(self):
         # «بدون مجلد» on every row was noise: the dashed chip says it by shape.
@@ -1292,6 +1311,27 @@ class PageControlsTests(unittest.TestCase):
         self.assertIn('copyGroups = ordered;', self.html)
         self.assertIn('data-gorder=', self.html)
         self.assertIn('.gt-order-btn', self.html)
+
+    def test_copy_folders_read_like_the_browser_and_fold_away(self):
+        # The folder panel is optional: it folds, shows one count and one size,
+        # and no longer offers the dead «فرع» / «تغيير المستوى» actions.
+        self.assertIn('function toggleGroupSection()', self.html)
+        self.assertIn('function updateGroupSectionSummary()', self.html)
+        self.assertIn('function groupSizeBytes(group)', self.html)
+        self.assertIn('id="groupSectionToggle"', self.html)
+        self.assertIn('id="groupSectionSummary"', self.html)
+        self.assertIn("class=\"gt-size\"", self.html)
+        self.assertNotIn('data-act="child"', self.html)
+        self.assertNotIn('data-act="move"', self.html)
+        self.assertNotIn('groupParentModal', self.html)
+
+    def test_new_copy_folder_takes_the_selected_items(self):
+        # The common intent is "put these in one folder": creating a folder fills
+        # it from the ticked rows, or from everything still ungrouped.
+        self.assertIn('function startNewGroup() {', self.html)
+        self.assertIn('let ticked = Array.from(bulkSelectedPaths)', self.html)
+        self.assertIn("return !groupNameForPath(p);", self.html)
+        self.assertIn('window.SDMP3GroupOps.assignPaths(', self.html)
 
     def test_copy_request_orders_group_paths_by_the_list(self):
         # A group is planned as its own segment, so its paths must follow the
@@ -1313,20 +1353,19 @@ class PageControlsTests(unittest.TestCase):
 
 
 class TransferRouteTests(unittest.TestCase):
-    def test_main_page_loads_nested_group_and_bulk_assignment_controls(self):
+    def test_main_page_loads_flat_group_and_bulk_assignment_controls(self):
         client = project.app.test_client()
         page = client.get('/')
         self.assertEqual(page.status_code, 200)
         html = page.get_data(as_text=True)
         self.assertIn('/static/sdmp3_group_ops.js', html)
         self.assertIn('v{}'.format(project.get_app_version()), html)
-        self.assertIn('groupParentModal', html)
+        self.assertNotIn('groupParentModal', html)
         self.assertIn('data-bulk-act', html)
         self.assertIn('bulk-item-check', html)
         self.assertIn('window.SDMP3GroupOps.leafName(name)', html)
-        self.assertIn('إخراج إلى المستوى الرئيسي', html)
         self.assertIn('data-root-drop="1"', html)
-        self.assertIn('اسحب المجلد هنا لإخراجه إلى المستوى الرئيسي', html)
+        self.assertIn('اسحب العنصر هنا لإخراجه من المجلد', html)
         self.assertIn("spriteIcon(open ? 'ico-chevron-down' : 'ico-chevron-right')", html)
         self.assertIn('aria-expanded=', html)
         self.assertIn('selectedBrowseExpanded', html)

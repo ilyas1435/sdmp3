@@ -462,17 +462,27 @@ group is still `{id, name, paths}` and a path lives in exactly one group; every
 new folder is a single FAT segment. A legacy saved name may still contain `/`
 and is displayed as a breadcrumb, but the UI never creates nesting any more.
 
-- Rows are `.gt-row` with a twisty, a folder icon, the name, a count and two
-  small actions (rename, delete). Only *closed* rows are remembered
-  (`groupNodeClosed`): a folder the user just created appears expanded.
+- Rows are `.gt-row` with a stacked order pair, a twisty, a folder icon, the
+  name, the item count, the **bytes it will write** (`.gt-size`, summed from the
+  sizes the window already holds — no extra request) and two actions (rename,
+  delete). Only *closed* rows are remembered (`groupNodeClosed`): a folder the
+  user just created appears expanded.
+- **The panel folds.** The header is one button (`#groupSectionToggle` →
+  `toggleGroupSection()`) reading «مجلدات النسخ» + `#groupSectionSummary`
+  («2 · 5 عنصر · 12.3 MB»), with a chevron that rotates when the body
+  (`#groupSectionBody`) is hidden. The state is remembered in
+  `localStorage sdmp3_groups_collapsed` and restored by `restoreGroupSection()`.
+  Before this, the always-open folder panel took a third of the window before the
+  first file row.
 - **The folder list is the segment order.** `copy_thread_task()` plans each group
   as its own segment in the order it receives them, so `groupRows()` now returns
   **`copyGroups` array order** (each legacy nested child kept directly under its
   parent) instead of sorting by name — what the user sees is what the worker
   copies. Every top-level folder carries the same **stacked pair** as the
-  selected list (`.gt-order`/`.gt-order-btn`, 22×18, `ico-arrow-up`/`ico-arrow-down`,
-  `moveGroupInOrder(gid, ±1)` through the delegated `[data-gorder]` handler);
-  the pair only appears when there are ≥ 2 folders, and only top-level rows get
+  selected list (`.gt-order`/`.gt-order-btn`, 22×18, `ico-arrow-up`/`ico-arrow-down`),
+  **first in the row**, so the arrows sit at the far edge like the queue rows;
+  `moveGroupInOrder(gid, ±1)` runs from the delegated `[data-gorder]` handler.
+  The pair only appears when there are ≥ 2 folders, and only top-level rows get
   it. A move swaps whole **blocks** (a parent carries its nested children), so
   the array and the display can never disagree; the moved row flashes
   (`.gt-row.is-moved`). The list is persisted like everything else in
@@ -483,19 +493,24 @@ and is displayed as a breadcrumb, but the UI never creates nesting any more.
   saves, Esc cancels, ✓/✕ do the same. `groupRenameError` validates the segment
   (`groupSegmentError`), the whole path length and casefold duplicates, and Save
   is disabled while there is an error. No `showInputModal`, no second sheet.
-- **Creating is one click**: «مجلد جديد» (`startNewGroup`) adds an **empty**
-  folder named `مجلد N` (unique via `uniqueGroupName`) and opens the rename. No
-  checkboxes are involved: files are moved into it by drag & drop or the chip.
+- **Creating is one click and already knows its contents.** «مجلد جديد»
+  (`startNewGroup`) adds a folder named `مجلد N` (unique via `uniqueGroupName`)
+  and immediately fills it with the rows ticked in the bulk bar, or — when
+  nothing is ticked — with every selected item that is not in a folder yet
+  (`window.SDMP3GroupOps.assignPaths`), then opens the rename. The common intent
+  («these go into one folder») therefore needs no second assignment step.
 - **Delete** (`deleteGroup`) removes the folder; its files stay selected and
-  fall back to «بدون مجلد».
-- **Assignment has two equally simple paths.** Drag & drop moves one item: rows
-  in `.gt-path` and `.selected-row` carry `text/x-sdmp3-path`,
-  `.gt-row[data-drop]` is the target, and `movePathToGroup(path, gid)` re-assigns
-  it. The touch path is the **folder chip** under each selected file
-  (`button.group-chip[data-path]`): it opens `#assignGroupModal`, one row per
-  folder plus a «بدون مجلد» row and a «مجلد جديد» field. There is no
-  «تحديد الكل للتجميع», no «ضم N» button, no pick bar and no «بدون مجلد» tree
-  node.
+  simply become ungrouped again.
+- **Assignment has three simple paths, none of them nesting.** The bulk bar's
+  «إسناد لمجلد» (`openAssignGroup(paths)`) handles a batch; the folder chip on a
+  row (`button.group-chip[data-path]`) handles one item; drag & drop does the
+  same on a desktop. The sheet lists one row per folder, a «بدون مجلد» row and a
+  «مجلد جديد» field. **Nesting is gone from the UI**: `groupRowActionsHtml` no
+  longer renders «＋ فرع» (`data-act="child"`) or «تغيير المستوى»
+  (`data-act="move"`), group rows are not draggable, and `#groupParentModal`,
+  `openGroupParentPicker`, `renderGroupParentList`, `chooseGroupParent` and
+  `moveGroupToParent` were deleted. `ensureGroupParents` survives only to keep a
+  legacy saved name (`A/B`) readable.
 - The group tree has one **delegated** click/drag listener: no group name or
   path is ever interpolated into an inline `onclick` (only `esc()`ed attributes).
   Files are never identified by a checkbox `value` any more; the selected-file
@@ -556,8 +571,9 @@ a touch screen, and the phone is the target device.
   the server plans the roots in exactly that sequence (`plan_transfer()` no
   longer sorts its roots; ordering *inside* a folder stays DFS +
   `natural_sort_key`, which is the JOC playback order).
-- Every **root** row renders `.order-ctl` at the row's end: **two arrows stacked
-  vertically** (`ico-arrow-up`/`ico-arrow-down`, 26×22 each) through
+- Every **root** row renders `.order-ctl` as the **first cell of the row** — the
+  far edge in RTL, before the row checkbox — with **two arrows stacked
+  vertically** (`ico-arrow-up`/`ico-arrow-down`, 24×18 each) through
   `orderButton(iconId, label, disabled, onClick)`. There is **no order number** —
   the printed `1..N` badge was noise, the arrows are the control. A **selected
   `.zip` is a root too** (`isZipRoot(path)`): it is unpacked into a folder named
@@ -566,7 +582,31 @@ a touch screen, and the phone is the target device.
   carries an `aria-label` («تقديم/تأخير «name» في ترتيب النسخ»).
   `.order-btn:active` scales and tints (`--accent-soft`) so a tap is felt, and the
   row that moved gets `.is-moved` (`orderFlash`, 0.5s) + `scrollIntoView`
-  (`behavior:'auto'`) so the eye can follow it.
+  (`behavior:'auto'`) so the eye can follow it. A plain file renders an empty
+  `.order-slot` of the same 24px width, so every name starts on one vertical
+  line.
+- **Each row is one line, like the source browser**: order cell · checkbox ·
+  chevron · icon · name · folder chip · size · remove. The chevron is a **bare
+  glyph immediately to the right of the folder icon** (`border:0`, no
+  background, rotating 90° when open) and a file gets `.selected-row-chevron-slot`.
+  `.selected-row` is a hairline list row (`border-bottom:1px solid var(--border)`,
+  no card box, no `.selected-row-main/_top/_meta` second line any more), so the
+  window reads as a list and the rows are much shorter than before. A grouped row
+  shows the folder **name only** inside the chip (the icon says it is a folder,
+  and «داخل:» on every row was eating the file name); on a phone the gaps, the
+  size column and the chip tighten rather than dropping information.
+- **Bulk removal + undo.** The sticky `.bulk-assign-bar` carries `تحديد الكل` +
+  count, «إسناد لمجلد», «إخراج من المجلد» and a `32px` icon-only
+  `.bulk-remove` (`ico-remove`, `data-bulk-act="remove"`, disabled at 0 ticked).
+  `removeBulkSelection(paths)` drops every ticked row in one tap through
+  `dropFromSelection()` (one re-render, not N) and shows `#bulkUndo` above the
+  list: «أُزيل N عناصر — تراجع» for 8 seconds. `undoBulkRemoval()` re-adds the
+  paths **at their original Map positions** (this list is the queue, appending
+  them would silently change the copy order) and restores their copy folder.
+  The undo line, not a confirm dialog, is what keeps the tap instant.
+- The header is compressed: `#totalSizeSelected` is a one-line `.selected-stats`
+  caption («12 عنصر · الحجم 1.2 GB · المساحة كافية (المتبقي 3 GB)», colour only
+  on the free-space note) instead of a padded box, so the list gets the space.
 - `moveRootInOrder(path, ±1)` swaps the root with its **nearest neighbouring
   root** (folder or archive) and rebuilds the Map, keeping non-root keys (plain
   files) in their slots — so a file never jumps because a root moved, and the
@@ -614,17 +654,21 @@ a touch screen, and the phone is the target device.
 - **Markup built with `innerHTML` must escape names/paths with `esc()` (quotes
   included). Row buttons carry no data: one delegated listener reads the path
   from the row, so a filename with `"` or `'` can't break or inject markup.
-- **The selected-file list has no pick checkboxes.** Rows are `.selected-row`
-  with a folder chip (`button.group-chip[data-path]`) instead, so the picker's
-  `.checkbox` sync (`refreshCheckboxStates()`) can never mistake a group control
-  for a tree selection. Group-card and assign-sheet buttons are handled by
-  **delegated** listeners reading `data-gid`/`data-act`, so no group name is ever
-  interpolated into an `onclick`.
+- **The selected-file list's checkboxes are the bulk batch, not tree picks.**
+  Rows are `.selected-row` with `input.bulk-item-check` (plus `#bulkSelectAll`),
+  and `refreshCheckboxStates()` only ever touches the browser's `.checkbox`
+  class, so the two can never be confused. The folder chip
+  (`button.group-chip[data-path]`) opens the assign sheet for one item.
+  Group-card and assign-sheet buttons are handled by **delegated** listeners
+  reading `data-gid`/`data-act`, so no group name is ever interpolated into an
+  `onclick`.
 - **`modal-selected` has a fixed height** (`min(84vh, 760px)`, `92vh` on phones)
   with `#selectedList` as the flex child that scrolls, so the folder list and the
   confirm action cannot slide under the finger. The assign
   sheet is `position:absolute` inside it (`bottom:14px`) for the same reason.
-  `modal-settings` uses the same fixed-height rule for its tabs.
+  `modal-settings` uses the same fixed-height rule for its tabs. `#bulkUndo`
+  lives between `.selected-head` and `#selectedList`, outside the list, so a
+  re-render cannot destroy the undo it offers.
 - Group data lives only in JS: `copyGroups = [{id, name, paths}]`, one path per
   group. A legacy `name` may still be a breadcrumb (`A/B`) and is shown as one,
   but the UI never creates nesting. It is
