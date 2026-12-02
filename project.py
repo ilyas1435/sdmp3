@@ -1804,6 +1804,11 @@ def plan_transfer(paths, dest, excludes=None, cancel_check=None, on_progress=Non
                   (e.g. the damaged FAT entry that Android answers with EIO),
                   plus archives that are corrupt, encrypted or unsafe.
 
+    The **root order is the caller's**: the selected-items window lets the user
+    order the folders, and the first folder in that list is the first one copied.
+    Ordering happens inside each folder only (DFS + `natural_sort_key`), which is
+    what keeps a hardware player's playback order intact.
+
     The old code walked the whole tree twice (scan_source, then build_dfs_queue);
     on FUSE every stat is a round-trip, so this halves the planning cost.
 
@@ -1900,7 +1905,10 @@ def plan_transfer(paths, dest, excludes=None, cancel_check=None, on_progress=Non
             for child in children:
                 walk(child.path, dst_path, child)
 
-    for root in sorted(paths, key=natural_sort_key):
+    # The caller owns the root order (see the docstring): the selected-items
+    # window lists the folders in the order they will be copied. DFS + natural
+    # sort *inside* a root is still decided here.
+    for root in paths:
         walk(root, dest)
     return tasks, total_files, total_bytes, skipped
 
@@ -3831,6 +3839,24 @@ HTML_TEMPLATE = """
         .selected-row-top { display:flex; align-items:center; gap:8px; min-width:0; }
         .selected-row-name { font-size:calc(13px * var(--font-scale)); font-weight:500; color:var(--text); }
         .selected-row-top .icon { color:var(--text-muted); flex-shrink:0; }
+        /* Copy order: this list *is* the queue, so every folder row carries its
+           position plus two arrows. Files are not ordered (a folder keeps DFS +
+           natural sort inside it), so they get neither. */
+        .selected-row-meta { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+        .order-ctl { display:inline-flex; align-items:center; gap:4px; }
+        .order-num { min-width:22px; height:20px; padding:0 5px; border-radius:6px;
+            display:inline-flex; align-items:center; justify-content:center;
+            background:var(--accent-soft); border:1px solid var(--accent-line);
+            color:var(--accent-text); font-family:var(--num-font);
+            font-size:calc(10.5px * var(--font-scale)); text-align:center; }
+        .order-btn { display:inline-flex; align-items:center; justify-content:center;
+            width:26px; height:26px; padding:0; border-radius:7px; cursor:pointer;
+            background:var(--surface-card-2); border:1px solid var(--border);
+            color:var(--text); }
+        .order-btn:hover:not(:disabled) { border-color:var(--accent); color:var(--accent-text); }
+        .order-btn .icon { width:13px; height:13px; }
+        .order-btn:disabled { opacity:.35; cursor:not-allowed; }
+        .order-hint { padding:7px 2px 0; }
         .selected-row-right { display:flex; align-items:center; gap:8px; flex-shrink:0; }
         .selected-row-size { font-size:calc(11px * var(--font-scale)); color:var(--text-muted); min-width:52px; text-align:left; direction:ltr; }
         .group-chip { align-self:flex-start; max-width:100%; font-size:calc(10.5px * var(--font-scale)); padding:2px 8px; border-radius:20px;
@@ -3950,6 +3976,10 @@ HTML_TEMPLATE = """
     <!-- Navigation / editing glyphs: text arrows vary by font and carry their
          own metrics, so generated rows use these instead. -->
     <symbol id="ico-up" viewBox="0 0 24 24"><line x1="12" y1="19" x2="12" y2="5"></line><polyline points="5 12 12 5 19 12"></polyline></symbol>
+    <!-- Copy-order arrows for the selected-items list (a folder moves one step
+         per tap; touch screens have no HTML5 drag & drop). -->
+    <symbol id="ico-arrow-up" viewBox="0 0 24 24"><line x1="12" y1="19" x2="12" y2="5"></line><polyline points="5 12 12 5 19 12"></polyline></symbol>
+    <symbol id="ico-arrow-down" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"></line><polyline points="5 12 12 19 19 12"></polyline></symbol>
     <symbol id="ico-pencil" viewBox="0 0 24 24"><path d="M12 20h9"></path><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4z"></path></symbol>
     <symbol id="ico-close" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></symbol>
     <symbol id="ico-chevron-right" viewBox="0 0 24 24"><polyline points="9 18 15 12 9 6"></polyline></symbol>
@@ -7696,6 +7726,47 @@ HTML_TEMPLATE = """
         });
     }
 
+    function orderButton(iconId, label, disabled, onClick) {
+        let btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'order-btn';
+        btn.setAttribute('aria-label', label);
+        btn.title = label;
+        btn.disabled = !!disabled;
+        btn.innerHTML = spriteIcon(iconId);
+        btn.onclick = onClick;
+        return btn;
+    }
+
+    // The selected-items list *is* the copy queue: `paths` is sent in Map order,
+    // so swapping two folder positions here swaps them in `/transfer/start`.
+    // Only folders move — a folder keeps DFS + natural sort inside it, and the
+    // file rows keep their slots so nothing else jumps around.
+    function moveFolderInOrder(path, delta) {
+        let keys = Array.from(selectedPaths.keys());
+        let folders = keys.filter(function(p) { return selectedPaths.get(p); });
+        let at = folders.indexOf(path);
+        let to = at < 0 ? -1 : at + (delta < 0 ? -1 : 1);
+        if (at < 0 || to < 0 || to >= folders.length) return;
+        let swapped = folders.slice();
+        let held = swapped[at];
+        swapped[at] = swapped[to];
+        swapped[to] = held;
+        let next = new Map();
+        let cursor = 0;
+        keys.forEach(function(p) {
+            if (selectedPaths.get(p)) {
+                next.set(swapped[cursor], true);
+                cursor += 1;
+            } else {
+                next.set(p, false);
+            }
+        });
+        selectedPaths = next;
+        renderSelectedRows();
+        scheduleUiSave();
+    }
+
     // Rows are rebuilt with DOM nodes: a track named `01 "live".mp3` must not be
     // able to break out of an attribute or inject markup.
     function renderSelectedRows() {
@@ -7740,6 +7811,20 @@ HTML_TEMPLATE = """
         bulkBar.appendChild(assignButton);
         bulkBar.appendChild(clearButton);
         list.appendChild(bulkBar);
+
+        // A folder's position here is its position in the copy queue, so the
+        // numbers are folder-only (1..N): files are copied at their list spot
+        // but keep the folder's own natural order inside it.
+        let folderOrder = pathsArray.filter(function(p) { return selectedPaths.get(p); });
+        let folderIndex = new Map();
+        folderOrder.forEach(function(p, i) { folderIndex.set(p, i); });
+        let folderCount = folderOrder.length;
+        if (folderCount > 1) {
+            let hint = document.createElement('div');
+            hint.className = 'inline-note order-hint';
+            hint.textContent = 'ترتيب المجلدات هو ترتيب النسخ — استخدم سهمَي الترتيب لتحريك مجلد.';
+            list.appendChild(hint);
+        }
 
         pathsArray.forEach(function(path) {
             let isDir = selectedPaths.get(path);
@@ -7794,6 +7879,8 @@ HTML_TEMPLATE = """
 
             // The folder chip is the touch-friendly assignment control; drag &
             // drop onto the folder list does the same thing.
+            let meta = document.createElement('div');
+            meta.className = 'selected-row-meta';
             let gname = groupNameForPath(path);
             let chip = document.createElement('button');
             chip.type = 'button';
@@ -7807,7 +7894,29 @@ HTML_TEMPLATE = """
             let chipLabel = document.createElement('span');
             chipLabel.textContent = gname ? 'داخل: ' + groupPathParts(gname).join(' › ') : 'بدون مجلد';
             chip.appendChild(chipLabel);
-            main.appendChild(chip);
+            meta.appendChild(chip);
+
+            if (isDir) {
+                // Two taps, not a drag: HTML5 drag & drop never fires on a
+                // touch screen, and this list is the queue the user is shaping.
+                let idx = folderIndex.has(path) ? folderIndex.get(path) : 0;
+                let ctl = document.createElement('div');
+                ctl.className = 'order-ctl';
+                let numEl = document.createElement('span');
+                numEl.className = 'order-num';
+                numEl.textContent = String(idx + 1);
+                numEl.title = 'ترتيب النسخ: ' + (idx + 1) + ' من ' + folderCount;
+                numEl.setAttribute('aria-label', numEl.title);
+                ctl.appendChild(numEl);
+                ctl.appendChild(orderButton('ico-arrow-up',
+                    'تقديم «' + itemName + '» في ترتيب النسخ',
+                    idx === 0, function() { moveFolderInOrder(path, -1); }));
+                ctl.appendChild(orderButton('ico-arrow-down',
+                    'تأخير «' + itemName + '» في ترتيب النسخ',
+                    idx === folderCount - 1, function() { moveFolderInOrder(path, 1); }));
+                meta.appendChild(ctl);
+            }
+            main.appendChild(meta);
 
             let right = document.createElement('div');
             right.className = 'selected-row-right';
@@ -8522,13 +8631,26 @@ HTML_TEMPLATE = """
         let verifyContentEl = document.getElementById('verifyContentAfterCopy');
         let verifyContent = verifyContentEl ? verifyContentEl.checked : false;
 
+        // The list order is the copy order. A group is planned as its own
+        // segment, so its paths must follow that same order - otherwise the
+        // arrows would stop mattering inside a copy folder.
+        let masterOrder = new Map();
+        Array.from(selectedPaths.keys()).forEach(function(p, i) { masterOrder.set(p, i); });
+        function inCopyOrder(paths) {
+            return paths.slice().sort(function(a, b) {
+                let ia = masterOrder.has(a) ? masterOrder.get(a) : Number.MAX_SAFE_INTEGER;
+                let ib = masterOrder.has(b) ? masterOrder.get(b) : Number.MAX_SAFE_INTEGER;
+                return ia - ib;
+            });
+        }
+
         let reqData = {
             dest: dest,
             paths: Array.from(selectedPaths.keys()),
             excludes: Array.from(excludedPaths),
             groups: copyGroups
                 .filter(function(g) { return g.paths.length > 0; })
-                .map(function(g) { return { name: g.name, paths: g.paths.slice() }; }),
+                .map(function(g) { return { name: g.name, paths: inCopyOrder(g.paths) }; }),
             verify: (verifyEl ? verifyEl.checked : true) || verifyContent,
             verify_content: verifyContent,
             confirm_merge: !!confirmMerge,

@@ -103,7 +103,11 @@ must call `process.exit(0)`, or jsdom's `setInterval` keeps node alive).
 
 ## Copy engine — do not regress these
 The copy path is the product, and it is tuned; changes must keep the queue
-byte-identical (DFS pre-order + `natural_sort_key`) and stay single-threaded.
+byte-identical *inside each root* (DFS pre-order + `natural_sort_key`) and stay
+single-threaded. The **root order itself is the user's**: the selected-items list
+is the queue (see «Copy order: the selected list is the queue»), so
+`plan_transfer()` walks `paths` in the order it receives them instead of sorting
+them — do not reintroduce a `sorted(paths, …)` there.
 
 - **`plan_transfer()`** builds the queue *and* the totals in **one** traversal.
   The old code walked the tree twice (`scan_source` then `build_dfs_queue`), which
@@ -526,6 +530,38 @@ the selection, the groups and the search folder. Additive and cheap:
 - A card that was pulled out comes back as nothing, not as a ghost selection.
 - Saved groups whose name no longer validates, or whose paths all vanished, are
   dropped silently (`groupNameError`); ids are re-issued from `nextGroupId`.
+
+## Copy order: the selected list is the queue
+«العناصر المحددة» (`#selectedModal` → `#selectedList`) is not just a cart: its
+**folder rows are in copy order**, and the first folder in the list is copied
+first. This is done with two taps, not a drag — HTML5 drag & drop never fires on
+a touch screen, and the phone is the target device.
+
+- `selectedPaths` is a `Map` and `startTransfer()` sends `paths:
+  Array.from(selectedPaths.keys())` — so **Map order is the request order**, and
+  the server plans the roots in exactly that sequence (`plan_transfer()` no
+  longer sorts its roots; ordering *inside* a folder stays DFS +
+  `natural_sort_key`, which is the JOC playback order).
+- Every **folder** row renders `.order-ctl`: a number badge (`.order-num`, its
+  position among folders, 1..N) and two 26px arrow buttons
+  (`ico-arrow-up`/`ico-arrow-down`) through `orderButton(iconId, label, disabled,
+  onClick)`. The first folder's up and the last folder's down are `disabled`;
+  each button carries an `aria-label` («تقديم/تأخير «name» في ترتيب النسخ»).
+- `moveFolderInOrder(path, ±1)` swaps the folder with its **nearest neighbouring
+  folder** and rebuilds the Map, keeping non-folder keys (files) in their slots —
+  so a file never jumps because a folder moved. Only folders are ordered: a
+  folder still sorts its own contents naturally, and **files have no arrows**.
+- A one-line `.order-hint` appears when there are ≥ 2 folders:
+  «ترتيب المجلدات هو ترتيب النسخ — استخدم سهمَي الترتيب لتحريك مجلد.»
+- `scheduleUiSave()` persists the Map order in `sdmp3_ui_state_v1` (the saved
+  `paths` array is written in Map order), and `restoreUiState()` restores it —
+  so a refresh keeps the queue, with no extra key.
+- **Groups keep the same order.** A group is planned as its own segment, so
+  `startTransfer()` maps each group's `paths` through `inCopyOrder()` (sort by
+  the master list position) before sending. Group folders themselves still copy
+  in the order of the «مجلدات النسخ» list.
+- `resumeCopy()` re-sends `lastCopyRequest`, which already carries the ordered
+  `paths`, so a resume reproduces the same sequence.
 
 ## UI invariants
 

@@ -1253,6 +1253,21 @@ class PageControlsTests(unittest.TestCase):
         # is what moves it away from the sort group (the far left in RTL).
         self.assertIn('.browser-sort .select-all-btn { margin-inline-start:auto;', self.html)
 
+    def test_selected_list_orders_folders_with_two_arrows(self):
+        # The selected-items list *is* the copy queue; a folder moves one step
+        # per tap because HTML5 drag & drop never fires on a touch screen.
+        self.assertIn('function moveFolderInOrder(path, delta)', self.html)
+        self.assertIn('function orderButton(iconId, label, disabled, onClick)', self.html)
+        self.assertIn('id="ico-arrow-up"', self.html)
+        self.assertIn('id="ico-arrow-down"', self.html)
+        self.assertIn(".order-num {", self.html)
+
+    def test_copy_request_orders_group_paths_by_the_list(self):
+        # A group is planned as its own segment, so its paths must follow the
+        # same order or the arrows would stop mattering inside a copy folder.
+        self.assertIn('function inCopyOrder(paths)', self.html)
+        self.assertIn('paths: inCopyOrder(g.paths)', self.html)
+
     def test_sort_options_are_short_enough_to_match_the_button(self):
         # «التاريخ (الأحدث أولاً)» made the select twice as long as the button
         # beside it; the row label already says the list is sorted by date.
@@ -1744,6 +1759,87 @@ class NaturalSortKeyTests(unittest.TestCase):
             out = os.path.join(destination, 'مصدر', 'درجة 10³', '01 درس.mp3')
             with open(out, 'rb') as fh:
                 self.assertEqual(fh.read(), b'audio')
+
+
+class CopyRootOrderTests(unittest.TestCase):
+    """The selected-items list is the queue: its folder order wins."""
+
+    def setUp(self):
+        self.tempdir = tempfile.TemporaryDirectory()
+        self.dest = os.path.join(self.tempdir.name, 'destination')
+        os.makedirs(self.dest)
+        # Deliberately reverse-alphabetical selection: the old planner sorted
+        # roots with natural_sort_key, so A used to be copied before B.
+        self.b = os.path.join(self.tempdir.name, 'B')
+        self.a = os.path.join(self.tempdir.name, 'A')
+        for folder in (self.b, self.a):
+            os.makedirs(folder)
+            for name in ('2.mp3', '10.mp3'):
+                with open(os.path.join(folder, name), 'wb') as fh:
+                    fh.write(name.encode())
+        project.reset_state()
+
+    def tearDown(self):
+        project.reset_state()
+        self.tempdir.cleanup()
+
+    def test_plan_follows_the_given_root_order_and_keeps_natural_sort_inside(self):
+        tasks, files, _bytes, skipped = project.plan_transfer([self.b, self.a], self.dest)
+
+        self.assertEqual(skipped, [])
+        self.assertEqual(files, 4)
+        dirs = [src for src, _dst, kind in tasks if kind == 'dir']
+        self.assertEqual(dirs, [self.b, self.a])
+        written = [os.path.basename(src) for src, _dst, kind in tasks if kind == 'file']
+        # Reading order inside a folder is still 2 then 10 (natural, not 10 first).
+        self.assertEqual(written, ['2.mp3', '10.mp3', '2.mp3', '10.mp3'])
+
+    def test_worker_copies_the_roots_in_the_given_order(self):
+        with mock.patch.object(project, 'has_enough_space', return_value=True), \
+                mock.patch.object(project, 'acquire_wakelock'), \
+                mock.patch.object(project, 'release_wakelock'), \
+                mock.patch.object(project, 'invalidate_cache_for_path'), \
+                mock.patch.object(project, 'flush_destination', return_value=''), \
+                mock.patch.object(project, 'copy_file_sequential',
+                                  wraps=project.copy_file_sequential) as copy_spy:
+            project.copy_thread_task([self.b, self.a], self.dest, verify=True)
+            snapshot = project.get_state_snapshot()
+
+        self.assertEqual(snapshot['status'], 'done', snapshot)
+        self.assertEqual(snapshot['copied'], 4, snapshot)
+        self.assertEqual(snapshot['verify_failed'], [], snapshot)
+        self.assertEqual([call.args[0] for call in copy_spy.call_args_list], [
+            os.path.join(self.b, '2.mp3'),
+            os.path.join(self.b, '10.mp3'),
+            os.path.join(self.a, '2.mp3'),
+            os.path.join(self.a, '10.mp3'),
+        ])
+
+    def test_a_group_segment_keeps_the_same_order(self):
+        tasks, _files, _bytes, _skipped = project.plan_transfer([self.b, self.a], self.dest)
+        self.assertEqual([src for src, _dst, kind in tasks if kind == 'dir'],
+                         [self.b, self.a])
+
+        # The worker plans a group as its own segment; its paths arrive in list
+        # order, so the folder order survives inside a copy folder too.
+        with mock.patch.object(project, 'has_enough_space', return_value=True), \
+                mock.patch.object(project, 'acquire_wakelock'), \
+                mock.patch.object(project, 'release_wakelock'), \
+                mock.patch.object(project, 'invalidate_cache_for_path'), \
+                mock.patch.object(project, 'flush_destination', return_value=''), \
+                mock.patch.object(project, 'copy_file_sequential',
+                                  wraps=project.copy_file_sequential) as copy_spy:
+            project.copy_thread_task([self.b, self.a], self.dest, verify=True,
+                                     groups=[('ضم', [self.b, self.a])])
+            snapshot = project.get_state_snapshot()
+
+        self.assertEqual(snapshot['status'], 'done', snapshot)
+        self.assertEqual([call.args[1] for call in copy_spy.call_args_list], [
+            os.path.join(self.dest, 'ضم', 'B', '2.mp3'),
+            os.path.join(self.dest, 'ضم', 'B', '10.mp3'),
+            os.path.join(self.dest, 'ضم', 'A', '2.mp3'),
+            os.path.join(self.dest, 'ضم', 'A', '10.mp3'),
+        ])
 
 
 class TtsResilienceTests(unittest.TestCase):
