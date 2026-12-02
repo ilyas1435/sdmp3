@@ -1263,7 +1263,35 @@ class PageControlsTests(unittest.TestCase):
         self.assertIn('function orderButton(iconId, label, disabled, onClick)', self.html)
         self.assertIn('id="ico-arrow-up"', self.html)
         self.assertIn('id="ico-arrow-down"', self.html)
-        self.assertIn(".order-num {", self.html)
+        # The pair is a column, not a row, and the order number was removed.
+        self.assertIn('.order-ctl { display:flex; flex-direction:column;', self.html)
+        self.assertIn('.order-btn:active:not(:disabled) { transform:scale(.9);', self.html)
+        self.assertNotIn('.order-num', self.html)
+
+    def test_selected_row_uses_bare_chevron_and_glyph_remove(self):
+        # Same affordances as the source browser: the expand chevron is a bare
+        # glyph to the right of the folder icon, and «إزالة» is a small icon.
+        self.assertIn('top.insertBefore(browseToggle, top.firstChild);', self.html)
+        self.assertIn('.selected-browse-toggle { width:24px; height:24px; flex:0 0 24px; padding:0; border:0;',
+                      self.html)
+        self.assertIn('id="ico-remove"', self.html)
+        self.assertIn("removeBtn.className = 'selected-remove';", self.html)
+        self.assertIn("removeBtn.innerHTML = spriteIcon('ico-remove');", self.html)
+        self.assertNotIn("removeBtn.textContent = 'إزالة'", self.html)
+
+    def test_unassigned_row_chip_is_an_icon_without_the_word(self):
+        # «بدون مجلد» on every row was noise: the dashed chip says it by shape.
+        self.assertIn("chip.innerHTML = spriteIcon('ico-folder');", self.html)
+        self.assertIn('if (gname) {', self.html)
+        self.assertNotIn(": 'بدون مجلد';", self.html)
+
+    def test_copy_folders_can_be_ordered_like_the_queue(self):
+        # Group folders are copy segments too, planned in the order received, so
+        # the list they are shown in is their order.
+        self.assertIn('function moveGroupInOrder(gid, delta)', self.html)
+        self.assertIn('copyGroups = ordered;', self.html)
+        self.assertIn('data-gorder=', self.html)
+        self.assertIn('.gt-order-btn', self.html)
 
     def test_copy_request_orders_group_paths_by_the_list(self):
         # A group is planned as its own segment, so its paths must follow the
@@ -1816,6 +1844,35 @@ class CopyRootOrderTests(unittest.TestCase):
             os.path.join(self.b, '10.mp3'),
             os.path.join(self.a, '2.mp3'),
             os.path.join(self.a, '10.mp3'),
+        ])
+
+    def test_group_segments_copy_in_the_order_they_are_sent(self):
+        # Copy folders are segments: the worker walks them in list order, so the
+        # arrows in «مجلدات النسخ» decide which folder is written first.
+        other = os.path.join(self.tempdir.name, 'Other')
+        os.makedirs(other)
+        with open(os.path.join(other, 'x.mp3'), 'wb') as fh:
+            fh.write(b'x')
+
+        with mock.patch.object(project, 'has_enough_space', return_value=True), \
+                mock.patch.object(project, 'acquire_wakelock'), \
+                mock.patch.object(project, 'release_wakelock'), \
+                mock.patch.object(project, 'invalidate_cache_for_path'), \
+                mock.patch.object(project, 'flush_destination', return_value=''), \
+                mock.patch.object(project, 'copy_file_sequential',
+                                  wraps=project.copy_file_sequential) as copy_spy:
+            project.copy_thread_task([self.a, self.b, other], self.dest, verify=True,
+                                     groups=[('ثاني', [other]), ('أول', [self.a])])
+            snapshot = project.get_state_snapshot()
+
+        self.assertEqual(snapshot['status'], 'done', snapshot)
+        # «ثاني» was sent first even though «أول» sorts before it.
+        self.assertEqual([call.args[1] for call in copy_spy.call_args_list], [
+            os.path.join(self.dest, 'ثاني', 'Other', 'x.mp3'),
+            os.path.join(self.dest, 'أول', 'A', '2.mp3'),
+            os.path.join(self.dest, 'أول', 'A', '10.mp3'),
+            os.path.join(self.dest, 'B', '2.mp3'),
+            os.path.join(self.dest, 'B', '10.mp3'),
         ])
 
     def test_a_selected_archive_is_ordered_like_a_folder(self):

@@ -465,6 +465,20 @@ and is displayed as a breadcrumb, but the UI never creates nesting any more.
 - Rows are `.gt-row` with a twisty, a folder icon, the name, a count and two
   small actions (rename, delete). Only *closed* rows are remembered
   (`groupNodeClosed`): a folder the user just created appears expanded.
+- **The folder list is the segment order.** `copy_thread_task()` plans each group
+  as its own segment in the order it receives them, so `groupRows()` now returns
+  **`copyGroups` array order** (each legacy nested child kept directly under its
+  parent) instead of sorting by name — what the user sees is what the worker
+  copies. Every top-level folder carries the same **stacked pair** as the
+  selected list (`.gt-order`/`.gt-order-btn`, 22×18, `ico-arrow-up`/`ico-arrow-down`,
+  `moveGroupInOrder(gid, ±1)` through the delegated `[data-gorder]` handler);
+  the pair only appears when there are ≥ 2 folders, and only top-level rows get
+  it. A move swaps whole **blocks** (a parent carries its nested children), so
+  the array and the display can never disagree; the moved row flashes
+  (`.gt-row.is-moved`). The list is persisted like everything else in
+  `sdmp3_ui_state_v1` (`groups` is written in array order and restored in it).
+  Group segments are still planned **before** ungrouped roots — that part is
+  fixed in the worker, not ordered by the arrows.
 - **Renaming happens in the row** (`startRenameGroup` → `#gtRenameInput`): Enter
   saves, Esc cancels, ✓/✕ do the same. `groupRenameError` validates the segment
   (`groupSegmentError`), the whole path length and casefold duplicates, and Save
@@ -542,20 +556,32 @@ a touch screen, and the phone is the target device.
   the server plans the roots in exactly that sequence (`plan_transfer()` no
   longer sorts its roots; ordering *inside* a folder stays DFS +
   `natural_sort_key`, which is the JOC playback order).
-- Every **root** row renders `.order-ctl`: a number badge (`.order-num`, its
-  position among roots, 1..N) and two 26px arrow buttons
-  (`ico-arrow-up`/`ico-arrow-down`) through `orderButton(iconId, label, disabled,
-  onClick)`. A **selected `.zip` is a root too** (`isZipRoot(path)`): it is
-  unpacked into a folder named after the archive, so it carries the same number
-  and arrows as a folder and can be placed first. The first root's up and the
-  last root's down are `disabled`; each button carries an `aria-label`
-  («تقديم/تأخير «name» في ترتيب النسخ»).
+- Every **root** row renders `.order-ctl` at the row's end: **two arrows stacked
+  vertically** (`ico-arrow-up`/`ico-arrow-down`, 26×22 each) through
+  `orderButton(iconId, label, disabled, onClick)`. There is **no order number** —
+  the printed `1..N` badge was noise, the arrows are the control. A **selected
+  `.zip` is a root too** (`isZipRoot(path)`): it is unpacked into a folder named
+  after the archive, so it carries the same arrows as a folder and can be placed
+  first. The first root's up and the last root's down are `disabled`; each button
+  carries an `aria-label` («تقديم/تأخير «name» في ترتيب النسخ»).
+  `.order-btn:active` scales and tints (`--accent-soft`) so a tap is felt, and the
+  row that moved gets `.is-moved` (`orderFlash`, 0.5s) + `scrollIntoView`
+  (`behavior:'auto'`) so the eye can follow it.
 - `moveRootInOrder(path, ±1)` swaps the root with its **nearest neighbouring
   root** (folder or archive) and rebuilds the Map, keeping non-root keys (plain
   files) in their slots — so a file never jumps because a root moved, and the
   `isDir` flag of whatever lands in a slot is preserved. Only roots are ordered:
   a folder still sorts its own contents naturally, and **plain files have no
   arrows**.
+- The row's other affordances match the source browser: the expand chevron is a
+  **bare glyph immediately to the right of the folder icon**
+  (`top.insertBefore(browseToggle, top.firstChild)`, `.selected-browse-toggle`
+  with `border:0`/no background, rotating 90° when open) — never a button-shaped
+  box at the end of the name. The unassigned folder chip is an **icon only**
+  (`.group-chip.none`, dashed, `aria-label="إسناد إلى مجلد"`); the words «بدون
+  مجلد» on every row were removed. «إزالة» is the small `.selected-remove` glyph
+  (`ico-remove`, a circled minus from the sprite) instead of a labelled
+  `btn-outline`, with the same `unselectFromModal(path)` action.
 - A one-line `.order-hint` appears when there are ≥ 2 roots:
   «ترتيب المجلدات والأرشيفات (zip) هو ترتيب النسخ — استخدم سهمَي الترتيب لتحريك
   عنصر.»
@@ -564,8 +590,10 @@ a touch screen, and the phone is the target device.
   so a refresh keeps the queue, with no extra key.
 - **Groups keep the same order.** A group is planned as its own segment, so
   `startTransfer()` maps each group's `paths` through `inCopyOrder()` (sort by
-  the master list position) before sending. Group folders themselves still copy
-  in the order of the «مجلدات النسخ» list.
+  the master list position) before sending. The **copy folders themselves** are
+  ordered with the same stacked pair (`.gt-order`/`.gt-order-btn`,
+  `moveGroupInOrder(gid, ±1)`) and are sent in `copyGroups` order — see «Groups
+  window».
 - `resumeCopy()` re-sends `lastCopyRequest`, which already carries the ordered
   `paths`, so a resume reproduces the same sequence.
 
