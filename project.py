@@ -6035,6 +6035,9 @@ HTML_TEMPLATE = """
             document.body.appendChild(ghost);
             queueTouchDrag = {payload: press.payload, ghost: ghost};
             document.body.classList.add('queue-dragging');
+            // Capture only once the lift is real: grabbing the pointer during the
+            // 260ms wait could otherwise fight the list's own scroll gesture.
+            try { selectedListEl.setPointerCapture(press.pointerId); } catch (_e) {}
             moveDragGhost(press.x, press.y);
         }
 
@@ -6050,6 +6053,7 @@ HTML_TEMPLATE = """
                                 : row.querySelector('.selected-row-name');
             clearQueuePress();
             queuePress = {
+                pointerId: e.pointerId,
                 startX: e.clientX, startY: e.clientY, x: e.clientX, y: e.clientY,
                 payload: band
                     ? {kind: 'group', value: Number(band.getAttribute('data-gid'))}
@@ -6057,7 +6061,6 @@ HTML_TEMPLATE = """
                 label: ((nameNode && nameNode.textContent) || '').trim() || 'عنصر',
                 timer: setTimeout(startQueueTouchDrag, 260)
             };
-            try { selectedListEl.setPointerCapture(e.pointerId); } catch (_e) {}
         });
 
         selectedListEl.addEventListener('pointermove', function(e) {
