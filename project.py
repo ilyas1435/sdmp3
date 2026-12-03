@@ -3726,7 +3726,17 @@ HTML_TEMPLATE = """
         .selected-stats-note.ok { color:var(--success); }
         .selected-stats-note.bad { color:var(--danger-ink); }
         .selected-stats-sep { color:var(--border); }
-        .selected-list { flex:1 1 auto; min-height:0; overflow-y:auto; padding:10px 2px 4px; display:flex; flex-direction:column; gap:8px; }
+        /* The totals and the two folder actions share one line: the list below is
+           what the window is for, not the header. */
+        .selected-meta-row { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+        .selected-meta-row .selected-stats { flex:1 1 120px; min-width:0; }
+        .selected-tools { display:flex; gap:6px; flex-wrap:wrap; }
+        .selected-tools .btn { min-height:32px; padding:5px 9px; }
+        /* The list is its own workspace surface (a step darker than the card),
+           so the window reads as layers instead of one flat grey field. */
+        .selected-list { flex:1 1 auto; min-height:0; overflow-y:auto; padding:9px;
+            display:flex; flex-direction:column; gap:8px;
+            background:var(--surface-field); border:1px solid var(--field-line); border-radius:12px; }
         /* Same chevron as the source browser: a bare glyph to the right of the
            folder icon, never a button-shaped box. */
         .selected-browse-toggle { width:24px; height:24px; flex:0 0 24px; padding:0; border:0;
@@ -3764,85 +3774,70 @@ HTML_TEMPLATE = """
             .saved-operation-row-actions .btn { flex:1 1 auto; }
         }
 
-        .group-section { display:flex; flex-direction:column; gap:7px; padding:8px 10px; border-radius:12px;
-            background:var(--surface-field); border:1px solid var(--border); }
-        .group-section-head { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; }
-        /* The folder list folds away: it is optional, and unfolded it used to
-           eat a third of the window before the first file row. */
-        .group-section-toggle { display:flex; align-items:center; gap:7px; min-height:30px; padding:2px 4px;
-            border:0; border-radius:8px; background:none; color:var(--text); cursor:pointer; font-family:inherit; text-align:start; }
-        .group-section-toggle:hover { background:var(--accent-soft); }
-        .group-section-toggle .icon { color:var(--accent); width:16px; height:16px; flex-shrink:0; }
-        .group-section-toggle .group-chev { color:var(--text-muted); width:13px; height:13px;
-            transition:transform .15s ease; }
-        .group-section.is-collapsed .group-section-toggle .group-chev { transform:rotate(-90deg); }
-        .group-section-title { display:flex; align-items:center; gap:7px; font-size:calc(12.5px * var(--font-scale)); font-weight:600; color:var(--text); }
-        .group-section-summary { color:var(--text-muted); font-size:calc(10.5px * var(--font-scale)); font-weight:400; }
-        .group-section-body { display:flex; flex-direction:column; gap:7px; }
-        .group-section.is-collapsed .group-section-body { display:none; }
-        .group-section-actions { display:flex; gap:6px; flex-wrap:wrap; }
-
-        /* Copy folders ("مجلدات النسخ"): nested rows accept both item and
-           folder drops; the parent picker provides the same operation on touch. */
-        .group-tree { display:flex; flex-direction:column; gap:2px; max-height:26vh; overflow-y:auto; }
-        .gt-row { display:flex; align-items:center; gap:6px; padding:6px 7px; border-radius:9px;
-            border:1px solid transparent; background:transparent; cursor:default; direction:rtl; }
-        .gt-row:hover, .gt-row:focus-within { background:var(--accent-soft); }
-        .gt-row.is-drop { border-color:var(--accent); border-style:dashed; background:var(--accent-soft); }
-        .gt-row.is-renaming { background:var(--surface-card); border-color:var(--accent-line); }
-        .gt-twisty { width:22px; height:22px; padding:0; border:0; background:none; color:var(--text-muted);
-            display:inline-flex; align-items:center; justify-content:center; cursor:pointer; flex-shrink:0; border-radius:6px; }
-        .gt-twisty:hover { color:var(--accent-text); }
-        .gt-twisty .icon { width:13px; height:13px; }
-        .gt-root-drop { display:flex; align-items:center; justify-content:center; gap:7px; min-height:38px;
-            padding:7px 10px; border:1px dashed var(--border); border-radius:9px; color:var(--text-muted);
-            font-size:calc(10.5px * var(--font-scale)); text-align:center; transition:background .15s,border-color .15s; }
-        .gt-root-drop .icon { width:14px; height:14px; flex:0 0 auto; }
-        .gt-root-drop.is-drop { border-color:var(--accent); background:var(--accent-soft); color:var(--accent-text); }
-        .gt-folder { width:16px; height:16px; flex-shrink:0; color:var(--accent-text); }
-        .gt-name { flex:1; min-width:0; font-size:calc(12.5px * var(--font-scale)); font-weight:600; color:var(--text);
-            white-space:nowrap; overflow:hidden; text-overflow:ellipsis; cursor:pointer; }
-        .gt-count { flex-shrink:0; font-size:calc(10px * var(--font-scale)); color:var(--text-muted);
-            background:var(--surface-card); border:1px solid var(--border); border-radius:999px; padding:1px 7px; }
-        .gt-size { flex-shrink:0; font-size:calc(10px * var(--font-scale)); color:var(--text-muted);
-            direction:ltr; min-width:42px; text-align:left; }
-        .gt-actions { display:flex; align-items:center; gap:2px; flex-shrink:0; }
-        .gt-btn { width:26px; height:26px; padding:0; border:1px solid transparent; border-radius:7px;
+        /* The queue view: a copy folder is a coloured container *inside* the
+           list, not a second panel. Members sit under it behind a thin rail, and
+           everything unassigned follows under a neutral header. The band is the
+           only place the accent fills a row: organisation should be visible
+           before it is read, without turning the window into a colour chart. */
+        .queue-band { display:flex; align-items:center; gap:7px; padding:7px 8px;
+            border-radius:10px; background:var(--accent-soft);
+            border:1px solid var(--accent-line); border-inline-start:3px solid var(--accent);
+            color:var(--text); user-select:none; -webkit-user-select:none; }
+        .queue-band:hover { border-color:var(--accent); }
+        .queue-band.is-drop, .queue-loose-head.is-drop, .queue-empty.is-drop {
+            border-color:var(--accent); border-style:dashed;
+            background:var(--accent-soft); }
+        .queue-band.is-moved { animation:orderFlash .5s ease-out; }
+        .queue-band { cursor:grab; }
+        .queue-band:active { cursor:grabbing; }
+        .queue-band-icon { width:17px; height:17px; flex:0 0 17px; display:inline-flex;
+            align-items:center; color:var(--accent-text); }
+        .queue-band-icon .icon { width:16px; height:16px; }
+        .queue-band-name { flex:1 1 auto; min-width:0; font-size:calc(12.5px * var(--font-scale));
+            font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+        .queue-band-count { flex-shrink:0; font-size:calc(10px * var(--font-scale));
+            color:var(--accent-text); background:var(--surface-card);
+            border:1px solid var(--accent-line); border-radius:999px; padding:1px 7px; }
+        .queue-band-size { flex-shrink:0; font-size:calc(10px * var(--font-scale));
+            color:var(--text-muted); direction:ltr; min-width:42px; text-align:left; }
+        .queue-band-actions { display:flex; align-items:center; gap:2px; flex-shrink:0; }
+        .qbtn { width:26px; height:26px; padding:0; border:1px solid transparent; border-radius:7px;
             background:none; color:var(--text-muted); display:inline-flex; align-items:center;
             justify-content:center; cursor:pointer; }
-        .gt-btn:hover { color:var(--accent-text); border-color:var(--accent-line); }
-        .gt-btn.danger:hover { color:var(--danger-ink); border-color:var(--danger-line); }
-        .gt-btn .icon { width:14px; height:14px; }
-        /* Copy-folder order: top-level folders are the segments the worker plans
-           in order, so they carry a compact stacked pair of arrows. */
-        .gt-order { display:flex; flex-direction:column; gap:2px; flex-shrink:0; }
-        .gt-order-btn { width:22px; height:18px; padding:0; border:1px solid var(--border); border-radius:5px;
-            background:var(--surface-card-2); color:var(--text-muted); display:inline-flex;
-            align-items:center; justify-content:center; cursor:pointer;
-            transition:transform .12s ease, background .12s ease, border-color .12s ease, color .12s ease; }
-        .gt-order-btn:hover:not(:disabled) { color:var(--accent-text); border-color:var(--accent); }
-        .gt-order-btn:active:not(:disabled) { transform:scale(.9); background:var(--accent-soft); border-color:var(--accent); }
-        .gt-order-btn:disabled { opacity:.3; cursor:not-allowed; }
-        .gt-order-btn .icon { width:10px; height:10px; }
-        .gt-row.is-moved { animation:orderFlash .5s ease-out; }
-        .gt-rename { flex:1; min-width:0; margin:0; padding:3px 8px; border-radius:7px;
+        .qbtn:hover { color:var(--accent-text); border-color:var(--accent-line); }
+        .qbtn.danger:hover { color:var(--danger-ink); border-color:var(--danger-line); }
+        .qbtn .icon { width:14px; height:14px; }
+        .queue-rename { flex:1 1 auto; min-width:0; margin:0; padding:3px 8px; border-radius:7px;
             border:1px solid var(--accent); background:var(--surface-field); color:var(--text);
             font-family:inherit; font-size:calc(12.5px * var(--font-scale)); }
-        .gt-paths { display:flex; flex-direction:column; gap:3px; padding:2px 0 5px; margin-inline-start:26px; }
-        .gt-path { display:flex; align-items:center; gap:7px; padding:4px 8px; border-radius:8px;
-            background:var(--surface-card); border:1px solid var(--border); }
-        .gt-path.is-dragging { opacity:.45; }
-        .gt-path .icon { width:13px; height:13px; color:var(--text-muted); flex-shrink:0; }
-        .gt-path-name { flex:1; min-width:0; font-size:calc(11px * var(--font-scale)); color:var(--text);
-            white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-        .gt-path-x { width:22px; height:22px; padding:0; border:0; border-radius:6px; background:none;
-            color:var(--text-muted); display:inline-flex; align-items:center; justify-content:center; cursor:pointer; flex-shrink:0; }
-        .gt-path-x:hover { color:var(--danger-ink); background:var(--danger-soft); }
-        .gt-path-x .icon { width:12px; height:12px; }
-        .gt-empty { padding:3px 8px; margin-inline-start:26px; font-size:calc(10.5px * var(--font-scale)); color:var(--text-muted); }
-        .group-crumb-sep { color:var(--accent-text); margin:0 3px; font-weight:400; }
-        .btn-ghost-danger { color:var(--danger-ink); border-color:var(--danger-line); }
-        .group-empty-hint { font-size:calc(11px * var(--font-scale)); color:var(--text-muted); line-height:1.55; }
+        /* Members: indented one level behind a rail, so the container owns them
+           by shape as well as by colour. */
+        .queue-members { display:flex; flex-direction:column; margin:0 0 4px;
+            margin-inline-start:14px; padding-inline-start:5px;
+            border-inline-start:2px solid var(--accent-line); }
+        .queue-members .selected-row { padding:6px; }
+        .queue-empty { margin:0 0 4px; margin-inline-start:14px; padding:7px 10px;
+            border:1px dashed var(--border); border-radius:9px; text-align:center;
+            color:var(--text-muted); font-size:calc(10.5px * var(--font-scale)); }
+        .queue-loose-head { display:flex; align-items:center; gap:7px; padding:6px 8px;
+            border:1px dashed var(--border); border-radius:10px; color:var(--text-muted);
+            font-size:calc(11px * var(--font-scale)); margin-top:2px; }
+        .queue-loose-head.is-drop { color:var(--accent-text); }
+        .queue-loose-icon { width:16px; height:16px; flex:0 0 16px; display:inline-flex;
+            align-items:center; }
+        .queue-loose-icon .icon { width:15px; height:15px; }
+        .queue-loose-name { color:var(--text); font-weight:600; }
+        .queue-loose-note { font-size:calc(10px * var(--font-scale)); }
+        .queue-loose-meta { margin-inline-start:auto; font-size:calc(10px * var(--font-scale));
+            color:var(--text-muted); flex-shrink:0; }
+        /* The floating chip that follows the finger during a long-press drag. */
+        .queue-drag-ghost { position:fixed; z-index:9999; pointer-events:none;
+            transform:translate(-50%, -140%); padding:6px 12px; border-radius:999px;
+            background:var(--accent-fill); color:var(--on-accent);
+            font-size:calc(12px * var(--font-scale)); font-weight:600; max-width:60vw;
+            overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+            box-shadow:0 12px 26px -10px var(--shadow-strong); }
+        body.queue-dragging { cursor:grabbing; }
 
         /* Folder assignment sheet: one row per folder, opened from the chip on a
            selected file. It is the touch-friendly twin of drag & drop. */
@@ -3866,6 +3861,7 @@ HTML_TEMPLATE = """
         .selected-row:last-child { border-bottom:none; }
         .selected-row:hover { background:var(--surface-card-2); }
         .selected-row.is-dragging { opacity:.5; }
+        .queue-band.is-dragging { opacity:.5; }
         .selected-row-check { width:18px; height:18px; margin:0; flex-shrink:0; accent-color:var(--accent); cursor:pointer; }
         .bulk-assign-bar { position:sticky; top:0; z-index:2; display:flex; align-items:center; gap:6px;
             flex-wrap:wrap; padding:7px 9px; border:1px solid var(--accent-line); border-radius:10px;
@@ -4233,7 +4229,7 @@ HTML_TEMPLATE = """
     <div class="actionbar" id="actionBar">
         <div class="actionbar-progress" id="barProgressWrap" aria-hidden="true"><div class="actionbar-fill" id="barProgressFill"></div></div>
         <div class="actionbar-line">
-            <button type="button" class="actionbar-summary" onclick="openSelectedModal()" aria-label="عرض الملفات المحددة" title="عرض الملفات المحددة وتنظيمها">
+            <button type="button" class="actionbar-summary" onclick="openSelectedModal()" aria-label="عرض العناصر المحددة" title="عرض العناصر المحددة وتنظيمها">
                 <span class="actionbar-label">المحدد</span>
                 <span class="actionbar-nums">
                     <b id="selectedCount" class="num">0</b>
@@ -4328,7 +4324,7 @@ HTML_TEMPLATE = """
     <div class="modal-content modal-selected" onclick="event.stopPropagation()">
         <div class="selected-head">
             <div class="selected-title-row">
-                <h3 style="margin:0; font-size: calc(16px * var(--font-scale));">الملفات المحددة</h3>
+                <h3 style="margin:0; font-size: calc(16px * var(--font-scale));">العناصر المحددة</h3>
                 <div class="selected-operation-actions">
                     <button type="button" id="saveOperationBtn" class="btn btn-outline btn-sm"
                             title="حفظ التحديد والتنظيم" onclick="openSaveOperationDialog('create')">حفظ</button>
@@ -4343,31 +4339,18 @@ HTML_TEMPLATE = """
                 </div>
             </div>
             <div id="savedOperationActiveLabel" class="saved-operation-active" style="display:none;"></div>
-            <div id="totalSizeSelected" class="selected-stats">جاري حساب المساحة...</div>
-
-            <div class="group-section" id="groupSection">
-                <div class="group-section-head">
-                    <button type="button" class="group-section-toggle" id="groupSectionToggle"
-                            aria-expanded="true" aria-controls="groupSectionBody"
-                            onclick="toggleGroupSection()" title="إظهار أو طي مجلدات النسخ">
-                        <svg class="icon group-chev" aria-hidden="true"><use href="#ico-chevron-down"></use></svg>
-                        <svg class="icon" aria-hidden="true"><use href="#ico-folder"></use></svg>
-                        <span class="group-section-title">مجلدات النسخ</span>
-                        <span class="group-section-summary" id="groupSectionSummary"></span>
-                    </button>
-                    <div class="group-section-actions">
-                        <button type="button" class="btn btn-outline btn-sm" onclick="smartOrganizeGroups()" title="يجمع كل المحدد في مجلد نسخ واحد باسم المصدر المشترك"><svg class="icon" aria-hidden="true"><use href="#ico-spark"></use></svg> تنظيم ذكي</button>
-                        <button type="button" class="btn btn-outline btn-sm" onclick="startNewGroup()"><svg class="icon" aria-hidden="true"><use href="#ico-plus"></use></svg> مجلد جديد</button>
-                    </div>
-                </div>
-                <div class="group-section-body" id="groupSectionBody">
-                    <div id="groupStatusHint" class="check-hint" role="status" aria-live="polite"
-                         aria-atomic="true" style="display:none; margin:0;"></div>
-                    <div id="smartPreview" class="smart-preview" style="display:none;"></div>
-                    <div id="groupTree" class="group-tree"></div>
-                    <div id="groupEmptyHint" class="group-empty-hint">لا توجد مجلدات بعد. «مجلد جديد» يَضمّ العناصر المؤشّرة (أو كل غير المجمّع) في مجلد واحد يُنسخ داخل الوجهة.</div>
+            <div class="selected-meta-row">
+                <div id="totalSizeSelected" class="selected-stats">جاري حساب المساحة...</div>
+                <div class="selected-tools">
+                    <button type="button" class="btn btn-outline btn-sm" onclick="startNewGroup()"
+                            title="يُنشئ مجلد نسخ ويضع فيه العناصر المؤشّرة أو كل غير المسنَد"><svg class="icon" aria-hidden="true"><use href="#ico-plus"></use></svg> مجلد جديد</button>
+                    <button type="button" class="btn btn-outline btn-sm" onclick="smartOrganizeGroups()"
+                            title="يجمع كل المحدد في مجلد نسخ واحد باسم المصدر المشترك"><svg class="icon" aria-hidden="true"><use href="#ico-spark"></use></svg> تنظيم ذكي</button>
                 </div>
             </div>
+            <div id="groupStatusHint" class="check-hint" role="status" aria-live="polite"
+                 aria-atomic="true" style="display:none; margin:0;"></div>
+            <div id="smartPreview" class="smart-preview" style="display:none;"></div>
         </div>
 
         <div id="bulkUndo" class="bulk-undo" role="status" aria-live="polite" style="display:none;"></div>
@@ -5137,21 +5120,13 @@ HTML_TEMPLATE = """
         el.style.display = text ? 'block' : 'none';
     }
 
-    // ---- the folder tree -------------------------------------------------
-    // Nodes are derived from the breadcrumbs on every render: "A" and "A/B"
-    // share one branch, so a nested group looks like a folder inside a folder.
-    // Only *closed* nodes are remembered: a new folder must appear expanded,
-    // or the user would think it was not created.
-    let groupNodeClosed = {};
-
-    function isNodeOpen(key) { return !groupNodeClosed[groupPathKey(key)]; }
-
-    function toggleGroupNode(key) {
-        let k = groupPathKey(key);
-        if (groupNodeClosed[k]) delete groupNodeClosed[k];
-        else groupNodeClosed[k] = true;
-        renderGroupTree();
-    }
+    // ---- the queue view: copy folders live inside the list ------------------
+    // This window is the copy *plan*, not a file manager: it never renames,
+    // moves or deletes a source file — it only decides where each selected item
+    // lands inside the destination. A copy folder is a coloured container row;
+    // its members sit under it, and everything unassigned follows under a
+    // neutral header. The order shown is the order the worker writes: every
+    // folder is a segment (planned in this order), then the ungrouped roots.
 
     // The copy-folder list *is* the segment order: the worker plans each group in
     // the order it receives them, so the display order must be the array order
@@ -5215,7 +5190,7 @@ HTML_TEMPLATE = """
     }
 
     function flashGroupRow(gid) {
-        let row = document.querySelector('#groupTree .gt-row[data-gid="' + gid + '"]');
+        let row = document.querySelector('#selectedList .queue-band[data-gid="' + gid + '"]');
         if (!row) return;
         row.classList.add('is-moved');
         try { row.scrollIntoView({ block: 'nearest', behavior: 'auto' }); } catch (_e) {}
@@ -5223,24 +5198,16 @@ HTML_TEMPLATE = """
 
     let groupRename = null;   // {gid, value} while a folder name is edited inline
 
-    function renameInputHtml(group) {
-        return '<input type="text" class="gt-rename" id="gtRenameInput" autocomplete="off" ' +
-            'maxlength="' + GROUP_SEG_MAX + '" value="' + esc(groupRename ? groupRename.value : '') + '" ' +
-            'aria-label="اسم المجلد">';
+    function groupLeafName(name) {
+        let parts = groupPathParts(name);
+        return parts.length ? parts[parts.length - 1] : String(name || '');
     }
 
-    function groupRowActionsHtml(group) {
-        let gid = group.id;
-        if (groupRename && groupRename.gid === gid) {
-            return '<button type="button" class="gt-btn" data-act="rename-save" title="حفظ (Enter)">' +
-                    spriteIcon('ico-check') + '</button>' +
-                '<button type="button" class="gt-btn danger" data-act="rename-cancel" title="إلغاء (Esc)">' +
-                    spriteIcon('ico-close') + '</button>';
-        }
-        return '<button type="button" class="gt-btn" data-act="rename" title="إعادة التسمية">' +
-                spriteIcon('ico-pencil') + '</button>' +
-            '<button type="button" class="gt-btn danger" data-act="delete" title="حذف المجلد">' +
-                '<svg class="icon" viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path></svg></button>';
+    // Legacy saved names may be breadcrumbs; show them as one readable path so
+    // "A › B" is never mistaken for two separate folders in the list.
+    function groupDisplayName(group) {
+        let parts = groupPathParts(group.name);
+        return parts.length ? parts.join(' › ') : group.name;
     }
 
     // A copy folder is shown with the number of its items and the bytes it will
@@ -5259,146 +5226,165 @@ HTML_TEMPLATE = """
         return bytes;
     }
 
-    function groupPathsHtml(paths, gid) {
-        if (!paths.length) return '<div class="gt-empty">مجلد فارغ — اسحب إليه عناصر.</div>';
-        let names = {};
-        paths.forEach(function(p) { names[p] = p.split('/').filter(Boolean).pop() || p; });
-        return '<div class="gt-paths">' + paths.map(function(p) {
-            return '<div class="gt-path" draggable="true" data-path="' + esc(p) + '">' +
-                (selectedPaths.get(p) ? iconDir : iconFile) +
-                '<span class="gt-path-name" title="' + esc(p) + '">' + esc(names[p]) + '</span>' +
-                '<button type="button" class="gt-path-x" data-act="unlink" data-path="' + esc(p) +
-                    '" title="أخرجه من المجلد">' + spriteIcon('ico-close') + '</button>' +
-            '</div>';
-        }).join('') + '</div>';
-    }
-
-    // `orderPos` is {index, count} for a top-level copy folder (null otherwise):
-    // those are the segments the worker plans in order, so only they can move.
-    function groupRowHtml(g, orderPos) {
-        let gid = g.id;
-        let key = groupPathKey(g.name);
-        let open = isNodeOpen(key);
-        let renaming = !!(groupRename && groupRename.gid === gid);
-        let parts = groupPathParts(g.name);
-        let depth = Math.max(0, parts.length - 1);
-        let leaf = parts.slice(-1)[0] || g.name;
-        let label = esc(leaf);
-        let orderHtml = '';
-        if (orderPos && orderPos.count > 1) {
-            orderHtml = '<div class="gt-order">' +
-                '<button type="button" class="gt-order-btn" aria-label="تقديم المجلد «' + label +
-                    '» في ترتيب النسخ" title="تقديم في ترتيب النسخ"' +
-                    (orderPos.index === 0 ? ' disabled' : '') +
-                    ' data-gorder="' + gid + '" data-delta="-1">' + spriteIcon('ico-arrow-up') + '</button>' +
-                '<button type="button" class="gt-order-btn" aria-label="تأخير المجلد «' + label +
-                    '» في ترتيب النسخ" title="تأخير في ترتيب النسخ"' +
-                    (orderPos.index === orderPos.count - 1 ? ' disabled' : '') +
-                    ' data-gorder="' + gid + '" data-delta="1">' + spriteIcon('ico-arrow-down') + '</button>' +
-                '</div>';
-        }
-        let sizeBytes = groupSizeBytes(g);
-        return '<div class="gt-node" data-key="' + esc(key) + '" data-depth="' + depth + '">' +
-            '<div class="gt-row' + (renaming ? ' is-renaming' : '') + '" data-gid="' + gid +
-                '" data-key="' + esc(key) + '" data-drop="1" style="margin-inline-start:' +
-                (depth * 14) + 'px">' +
-                orderHtml +
-                '<button type="button" class="gt-twisty' + (open ? ' open' : '') +
-                    '" data-act="toggle" data-key="' + esc(key) + '" aria-expanded="' +
-                    (open ? 'true' : 'false') + '" aria-label="' +
-                    (open ? 'طي المجلد' : 'فتح المجلد') + '">' +
-                    spriteIcon(open ? 'ico-chevron-down' : 'ico-chevron-right') +
-                '</button>' +
-                '<svg class="gt-folder icon" viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>' +
-                (renaming ? renameInputHtml(g)
-                          : '<span class="gt-name" data-act="toggle" data-key="' + esc(key) +
-                            '" title="' + esc(g.name) + '" aria-label="' + esc(g.name) + '">' + label + '</span>') +
-                '<span class="gt-count">' + g.paths.length + '</span>' +
-                (sizeBytes ? '<span class="gt-size">' + formatBytes(sizeBytes) + '</span>' : '') +
-                '<div class="gt-actions">' + groupRowActionsHtml(g) + '</div>' +
-            '</div>' +
-            (open ? groupPathsHtml(g.paths, gid) : '') +
-        '</div>';
-    }
-
-    function renderGroupTree() {
-        let el = document.getElementById('groupTree');
-        if (!el) return;
-        updateGroupSectionSummary();
-        let empty = document.getElementById('groupEmptyHint');
-        if (empty) empty.style.display = copyGroups.length ? 'none' : 'block';
-        if (!copyGroups.length && !smartPreview) { el.innerHTML = ''; return; }
-        let ordered = groupRows();
-        let roots = ordered.filter(function(group) {
+    // Top-level folders are the segments the worker plans in order, so only they
+    // get the pair of arrows on their band.
+    function groupOrderPositions() {
+        let roots = groupRows().filter(function(group) {
             return groupPathParts(group.name).length === 1;
         });
         let positions = {};
         roots.forEach(function(group, index) {
             positions[group.id] = {index: index, count: roots.length};
         });
-        let visible = ordered.filter(function(group) {
-            let parts = groupPathParts(group.name);
-            for (let i = 1; i < parts.length; i++) {
-                let parentName = parts.slice(0, i).join('/');
-                let parent = copyGroups.find(function(candidate) {
-                    return groupPathKey(candidate.name) === groupPathKey(parentName);
-                });
-                if (parent && !isNodeOpen(parent.name)) return false;
-            }
-            return true;
-        });
-        el.innerHTML = visible.map(function(group) {
-            return groupRowHtml(group, positions[group.id] || null);
-        }).join('') +
-            (copyGroups.length
-                ? '<div class="gt-root-drop" data-root-drop="1"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#ico-up"></use></svg><span>اسحب العنصر هنا لإخراجه من المجلد</span></div>'
-                : '');
-        bindGroupRenameInput();
+        return positions;
     }
 
-    // The folded header still has to answer "what is in there": one count and one
-    // size, both computed from the sizes the window already holds.
-    function updateGroupSectionSummary() {
-        let el = document.getElementById('groupSectionSummary');
-        if (!el) return;
-        let items = 0;
-        let bytes = 0;
-        let seen = {};
-        copyGroups.forEach(function(group) {
-            items += group.paths.length;
-            group.paths.forEach(function(path) {
-                let info = selectedSizes[path];
-                if (!info) return;
-                let owner = info.owner || path;
-                if (seen[owner]) return;
-                seen[owner] = true;
-                bytes += info.bytes || 0;
+    // The list, in the order the worker will write: each folder block (with the
+    // paths it owns, in their stored order), then one block for the ungrouped
+    // items. A path belongs to exactly one block — otherwise it would appear
+    // twice and look copyable twice.
+    function queueBlocks() {
+        let placed = new Set();
+        let blocks = [];
+        groupRows().forEach(function(group) {
+            let paths = group.paths.filter(function(path) {
+                if (!selectedPaths.has(path) || placed.has(path)) return false;
+                placed.add(path);
+                return true;
             });
+            blocks.push({group: group, paths: paths});
         });
-        if (!copyGroups.length) { el.textContent = ''; return; }
-        el.textContent = copyGroups.length + ' · ' + items + ' عنصر · ' + formatBytes(bytes);
+        let loose = Array.from(selectedPaths.keys()).filter(function(path) {
+            return !placed.has(path);
+        });
+        if (loose.length || !blocks.length) blocks.push({group: null, paths: loose});
+        return blocks;
     }
 
-    // The folder panel is optional, so it folds. The state is remembered: a user
-    // who collapsed it does not want it open again on the next selection.
-    function toggleGroupSection() {
-        let section = document.getElementById('groupSection');
-        if (!section) return;
-        let collapsed = !section.classList.contains('is-collapsed');
-        section.classList.toggle('is-collapsed', collapsed);
-        let toggle = document.getElementById('groupSectionToggle');
-        if (toggle) toggle.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
-        try { localStorage.setItem('sdmp3_groups_collapsed', collapsed ? '1' : '0'); } catch (_e) {}
+    function blockRootPositions(paths) {
+        let roots = paths.filter(function(path) {
+            return selectedPaths.get(path) || isZipRoot(path);
+        });
+        let map = new Map();
+        roots.forEach(function(path, index) { map.set(path, index); });
+        return {map: map, count: roots.length};
     }
 
-    function restoreGroupSection() {
-        let section = document.getElementById('groupSection');
-        if (!section) return;
-        let collapsed = false;
-        try { collapsed = localStorage.getItem('sdmp3_groups_collapsed') === '1'; } catch (_e) {}
-        section.classList.toggle('is-collapsed', collapsed);
-        let toggle = document.getElementById('groupSectionToggle');
-        if (toggle) toggle.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+    function queueEl(tag, className, text) {
+        let node = document.createElement(tag);
+        if (className) node.className = className;
+        if (text !== undefined && text !== null) node.textContent = text;
+        return node;
+    }
+
+    function queueAction(act, label, iconHtml, danger) {
+        let btn = queueEl('button', 'qbtn' + (danger ? ' danger' : ''));
+        btn.type = 'button';
+        btn.setAttribute('data-act', act);
+        btn.setAttribute('aria-label', label);
+        btn.title = label;
+        btn.innerHTML = iconHtml;
+        return btn;
+    }
+
+    // One copy folder = one coloured band. It is intentionally built with
+    // `textContent` for the name: a folder called `"<b>` must stay a name.
+    function queueBand(group, orderPos) {
+        let band = queueEl('div', 'queue-band');
+        band.setAttribute('data-gid', group.id);
+        band.setAttribute('data-drop', '1');
+        band.setAttribute('draggable', 'true');
+        band.setAttribute('data-key', groupPathKey(group.name));
+        band.title = group.name + ' — اسحبه على مجلد آخر لدمج عناصره فيه';
+
+        if (orderPos && orderPos.count > 1) {
+            let ctl = queueEl('div', 'order-ctl');
+            ctl.appendChild(orderButton('ico-arrow-up',
+                'تقديم مجلد «' + groupLeafName(group.name) + '» في ترتيب النسخ',
+                orderPos.index === 0,
+                function() { moveGroupInOrder(group.id, -1); }));
+            ctl.appendChild(orderButton('ico-arrow-down',
+                'تأخير مجلد «' + groupLeafName(group.name) + '» في ترتيب النسخ',
+                orderPos.index === orderPos.count - 1,
+                function() { moveGroupInOrder(group.id, 1); }));
+            band.appendChild(ctl);
+        } else {
+            let slot = queueEl('span', 'order-slot');
+            slot.setAttribute('aria-hidden', 'true');
+            band.appendChild(slot);
+        }
+
+        let icon = queueEl('span', 'queue-band-icon');
+        icon.innerHTML = spriteIcon('ico-folder');
+        band.appendChild(icon);
+
+        if (groupRename && groupRename.gid === group.id) {
+            let input = document.createElement('input');
+            input.type = 'text';
+            input.id = 'gtRenameInput';
+            input.className = 'queue-rename';
+            input.maxLength = GROUP_SEG_MAX;
+            input.autocomplete = 'off';
+            input.setAttribute('aria-label', 'اسم المجلد');
+            input.value = groupRename.value;
+            band.appendChild(input);
+        } else {
+            let name = queueEl('div', 'queue-band-name', groupDisplayName(group));
+            name.title = group.name;
+            band.appendChild(name);
+            band.appendChild(queueEl('span', 'queue-band-count', String(group.paths.length)))
+                .title = 'عدد العناصر داخل المجلد';
+            let bytes = groupSizeBytes(group);
+            if (bytes) band.appendChild(queueEl('span', 'queue-band-size', formatBytes(bytes)));
+        }
+
+        let actions = queueEl('div', 'queue-band-actions');
+        if (groupRename && groupRename.gid === group.id) {
+            actions.appendChild(queueAction('rename-save', 'حفظ (Enter)', spriteIcon('ico-check')));
+            actions.appendChild(queueAction('rename-cancel', 'إلغاء (Esc)', spriteIcon('ico-close'), true));
+        } else {
+            actions.appendChild(queueAction('rename', 'إعادة تسمية المجلد', spriteIcon('ico-pencil')));
+            actions.appendChild(queueAction('delete', 'حذف المجلد',
+                '<svg class="icon" viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path></svg>', true));
+        }
+        band.appendChild(actions);
+        return band;
+    }
+
+    function queueEmptyHint(group) {
+        let hint = queueEl('div', 'queue-empty',
+            'مجلد فارغ — اسحب عناصر إليه أو أسنِدها من الشريط الجماعي');
+        hint.setAttribute('data-drop', '1');
+        hint.setAttribute('data-gid', group.id);
+        return hint;
+    }
+
+    // The neutral header of the ungrouped block: those items land directly in
+    // the destination root. It doubles as the "take it out of its folder" drop
+    // target, which is why it is a real row and not a caption.
+    function queueLooseHead(paths) {
+        let head = queueEl('div', 'queue-loose-head');
+        head.setAttribute('data-drop', '1');
+        head.setAttribute('data-loose', '1');
+        head.title = 'العناصر غير المسنَدة تُنسخ مباشرة داخل الوجهة — أفلت صفاً هنا لإخراجه من مجلده';
+        let icon = queueEl('span', 'queue-loose-icon');
+        icon.innerHTML = spriteIcon('ico-folder');
+        head.appendChild(icon);
+        head.appendChild(queueEl('span', 'queue-loose-name', 'بدون مجلد'));
+        head.appendChild(queueEl('span', 'queue-loose-note', 'تُنسخ في جذر الوجهة'));
+        let seen = {};
+        let bytes = 0;
+        paths.forEach(function(path) {
+            let info = selectedSizes[path];
+            if (!info) return;
+            let owner = info.owner || path;
+            if (seen[owner]) return;
+            seen[owner] = true;
+            bytes += info.bytes || 0;
+        });
+        head.appendChild(queueEl('span', 'queue-loose-meta',
+            paths.length + (bytes ? ' · ' + formatBytes(bytes) : '')));
+        return head;
     }
 
     function bindGroupRenameInput() {
@@ -5410,7 +5396,7 @@ HTML_TEMPLATE = """
         input.addEventListener('input', function() {
             groupRename.value = input.value;
             let err = groupRenameError(input.value);
-            let save = document.querySelector('#groupTree button[data-act="rename-save"]');
+            let save = document.querySelector('#selectedList button[data-act="rename-save"]');
             if (save) save.disabled = !!err;
             setGroupStatus(err || 'Enter يحفظ، Esc يلغي.');
         });
@@ -5462,14 +5448,14 @@ HTML_TEMPLATE = """
         let g = findGroup(gid);
         if (!g) return;
         groupRename = {gid: gid, value: groupPathParts(g.name).slice(-1)[0]};
-        renderGroupTree();
+        renderSelectedRows();
         setGroupStatus('Enter يحفظ، Esc يلغي.');
     }
 
     function cancelGroupRename() {
         groupRename = null;
         setGroupStatus('');
-        renderGroupTree();
+        renderSelectedRows();
     }
 
     function commitGroupRename() {
@@ -5549,6 +5535,8 @@ HTML_TEMPLATE = """
             let k = groupPathKey(other.name);
             return !(k === key || k.indexOf(key + '/') === 0);
         });
+        // A rename that was open on this folder has lost its target input.
+        if (groupRename && !findGroup(groupRename.gid)) groupRename = null;
         renderGroupUI();
         setGroupStatus('حُذف المجلد.');
     }
@@ -5583,10 +5571,70 @@ HTML_TEMPLATE = """
         movePathsToGroup([path], gid);
     }
 
+    // Dropping one copy folder on another merges their contents *in the plan*:
+    // its items move to the end of the target's list and the empty folder goes
+    // away. No source file is renamed, moved or deleted — this window is a
+    // staging area, and the card is only written on «بدء النسخ».
+    function mergeGroups(sourceGid, targetGid) {
+        if (!sourceGid || !targetGid || Number(sourceGid) === Number(targetGid)) return false;
+        let source = findGroup(Number(sourceGid));
+        let target = findGroup(Number(targetGid));
+        if (!source || !target) return false;
+        let snapshot = copyGroups.map(function(group) {
+            return {id: group.id, name: group.name, paths: group.paths.slice()};
+        });
+        target.paths = target.paths.slice();
+        source.paths.forEach(function(path) {
+            if (target.paths.indexOf(path) === -1) target.paths.push(path);
+        });
+        copyGroups = copyGroups.filter(function(group) { return group.id !== source.id; });
+        if (groupRename && groupRename.gid === source.id) groupRename = null;
+        renderGroupUI();
+        showQueueUndo('دُمجت عناصر «' + groupDisplayName(source) + '» في «' +
+            groupDisplayName(target) + '».', function() {
+            copyGroups = snapshot;
+            renderGroupUI();
+        });
+        setGroupStatus('دُمجت العناصر في «' + groupDisplayName(target) +
+            '» — المصدر لم يُلمس، والتغيير على خطة النسخ فقط.');
+        return true;
+    }
+
     // Dropping one row on a folder row moves it.
     function clearGroupDropTargets() {
-        let targets = document.querySelectorAll('#groupTree .is-drop');
+        let targets = document.querySelectorAll('#selectedList .is-drop');
         for (let i = 0; i < targets.length; i++) targets[i].classList.remove('is-drop');
+    }
+
+    function dropTargetFor(node) {
+        if (!node || !node.closest) return null;
+        let band = node.closest('.queue-band[data-drop], .queue-empty[data-drop]');
+        if (band) {
+            return {element: band, gid: Number(band.getAttribute('data-gid')) || 0, loose: false};
+        }
+        let loose = node.closest('.queue-loose-head[data-drop]');
+        if (loose) return {element: loose, gid: 0, loose: true};
+        return null;
+    }
+
+    function highlightDropTarget(target) {
+        let nodes = document.querySelectorAll('#selectedList .is-drop');
+        for (let i = 0; i < nodes.length; i++) nodes[i].classList.remove('is-drop');
+        if (target && target.element) target.element.classList.add('is-drop');
+    }
+
+    // The one place a drop is interpreted, shared by HTML5 drag (mouse) and the
+    // long-press drag (touch), so both always behave the same.
+    function applyQueueDrop(target, payload) {
+        if (!target || !payload) return false;
+        if (payload.kind === 'group') {
+            if (target.loose) {
+                setGroupStatus('أفلت المجلد على مجلد آخر لدمج عناصره فيه، أو أخرج عناصره من الشريط الجماعي.');
+                return false;
+            }
+            return mergeGroups(payload.value, target.gid);
+        }
+        return movePathsToGroup([payload.value], target.gid);
     }
 
     // ---- «تنظيم ذكي»: gather the selection under one shared source folder ----
@@ -5752,7 +5800,6 @@ HTML_TEMPLATE = """
         scheduleUiSave();
         let modal = document.getElementById('selectedModal');
         if (!modal || modal.style.display !== 'flex') return;
-        renderGroupTree();
         renderSelectedRows();
     }
 
@@ -5839,80 +5886,6 @@ HTML_TEMPLATE = """
         }
     }
 
-    // One delegated listener for the tree: no group name or path is ever
-    // interpolated into an inline onclick.
-    let groupTreeEl = document.getElementById('groupTree');
-    if (groupTreeEl) {
-        groupTreeEl.addEventListener('click', function(e) {
-            let order = e.target.closest ? e.target.closest('[data-gorder]') : null;
-            if (order) {
-                e.stopPropagation();
-                if (!order.disabled) {
-                    moveGroupInOrder(Number(order.getAttribute('data-gorder')),
-                        Number(order.getAttribute('data-delta')) || 0);
-                }
-                return;
-            }
-            let hit = e.target.closest ? e.target.closest('[data-act]') : null;
-            if (!hit) return;
-            let act = hit.getAttribute('data-act');
-            if (act === 'toggle') { toggleGroupNode(hit.getAttribute('data-key') || ''); return; }
-            let row = hit.closest('.gt-row');
-            let gid = row ? Number(row.getAttribute('data-gid')) : 0;
-            if (act === 'rename') startRenameGroup(gid);
-            else if (act === 'delete') deleteGroup(gid);
-            else if (act === 'rename-save') commitGroupRename();
-            else if (act === 'rename-cancel') cancelGroupRename();
-            else if (act === 'unlink') {
-                let path = hit.getAttribute('data-path');
-                if (path) movePathToGroup(path, 0);
-            }
-        });
-        groupTreeEl.addEventListener('dragover', function(e) {
-            let row = e.target.closest ? e.target.closest('.gt-row[data-drop]') : null;
-            let root = e.target.closest ? e.target.closest('.gt-root-drop[data-root-drop]') : null;
-            if (!row && !root) return;
-            e.preventDefault();
-            if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
-            let rows = groupTreeEl.querySelectorAll('.gt-row');
-            for (let i = 0; i < rows.length; i++) rows[i].classList.toggle('is-drop', rows[i] === row);
-            let rootDrop = groupTreeEl.querySelector('.gt-root-drop[data-root-drop]');
-            if (rootDrop) rootDrop.classList.toggle('is-drop', rootDrop === root);
-        });
-        groupTreeEl.addEventListener('dragleave', function(e) {
-            let row = e.target.closest ? e.target.closest('.gt-row[data-drop]') : null;
-            let root = e.target.closest ? e.target.closest('.gt-root-drop[data-root-drop]') : null;
-            if (row) row.classList.remove('is-drop');
-            if (root) root.classList.remove('is-drop');
-        });
-        groupTreeEl.addEventListener('drop', function(e) {
-            let row = e.target.closest ? e.target.closest('.gt-row[data-drop]') : null;
-            let root = e.target.closest ? e.target.closest('.gt-root-drop[data-root-drop]') : null;
-            if (!row && !root) return;
-            e.preventDefault();
-            clearGroupDropTargets();
-            let parentId = row ? Number(row.getAttribute('data-gid')) || 0 : 0;
-            let path = e.dataTransfer ? e.dataTransfer.getData('text/x-sdmp3-path') : '';
-            if (path) movePathToGroup(path, parentId);
-        });
-        // Items can be moved between folders by dragging a member row.
-        groupTreeEl.addEventListener('dragstart', function(e) {
-            if (!e.target.closest || !e.dataTransfer) return;
-            let pathRow = e.target.closest('.gt-path[data-path]');
-            if (pathRow) {
-                e.dataTransfer.setData('text/x-sdmp3-path', pathRow.getAttribute('data-path'));
-                e.dataTransfer.effectAllowed = 'move';
-                pathRow.classList.add('is-dragging');
-            }
-        });
-        groupTreeEl.addEventListener('dragend', function(e) {
-            let pathRow = e.target.closest ? e.target.closest('.gt-path') : null;
-            let groupRow = e.target.closest ? e.target.closest('.gt-row') : null;
-            if (pathRow) pathRow.classList.remove('is-dragging');
-            if (groupRow) groupRow.classList.remove('is-group-dragging');
-            clearGroupDropTargets();
-        });
-    }
 
     let smartPreviewEl = document.getElementById('smartPreview');
     if (smartPreviewEl) {
@@ -5929,7 +5902,9 @@ HTML_TEMPLATE = """
         });
     }
 
-    // The folder chip on a selected row opens the assignment sheet.
+    // The selected list owns every interaction of the queue: bulk actions, the
+    // copy-folder bands, the assignment chip, and both drag paths (HTML5 for a
+    // mouse, long-press for a finger — HTML5 drag never fires on touch).
     let selectedListEl = document.getElementById('selectedList');
     if (selectedListEl) {
         selectedListEl.addEventListener('click', function(e) {
@@ -5941,6 +5916,17 @@ HTML_TEMPLATE = """
                 if (action.getAttribute('data-bulk-act') === 'assign') openAssignGroup(paths);
                 else if (action.getAttribute('data-bulk-act') === 'clear') movePathsToGroup(paths, 0);
                 else if (action.getAttribute('data-bulk-act') === 'remove') removeBulkSelection(paths);
+                return;
+            }
+            let bandAction = e.target.closest ? e.target.closest('[data-act]') : null;
+            if (bandAction && bandAction.closest('.queue-band')) {
+                let band = bandAction.closest('.queue-band');
+                let gid = Number(band.getAttribute('data-gid')) || 0;
+                let act = bandAction.getAttribute('data-act');
+                if (act === 'rename') startRenameGroup(gid);
+                else if (act === 'delete') deleteGroup(gid);
+                else if (act === 'rename-save') commitGroupRename();
+                else if (act === 'rename-cancel') cancelGroupRename();
                 return;
             }
             let chip = e.target.closest ? e.target.closest('.group-chip[data-path]') : null;
@@ -5965,6 +5951,153 @@ HTML_TEMPLATE = """
                 });
                 updateBulkSelectionControls();
             }
+        });
+
+        // ---- drag & drop with a mouse ------------------------------------
+        selectedListEl.addEventListener('dragstart', function(e) {
+            if (!e.dataTransfer) return;
+            // A row inside a band is still its own item: dragging it must move
+            // that file out, not the whole folder it happens to sit in.
+            let row = e.target.closest ? e.target.closest('.selected-row[data-path]') : null;
+            if (row) {
+                e.dataTransfer.setData('text/x-sdmp3-path', row.getAttribute('data-path'));
+                e.dataTransfer.effectAllowed = 'move';
+                row.classList.add('is-dragging');
+                return;
+            }
+            let band = e.target.closest ? e.target.closest('.queue-band[data-gid]') : null;
+            if (!band) return;
+            e.dataTransfer.setData('text/x-sdmp3-group', band.getAttribute('data-gid'));
+            e.dataTransfer.effectAllowed = 'move';
+            band.classList.add('is-dragging');
+        });
+        selectedListEl.addEventListener('dragend', function() {
+            selectedListEl.querySelectorAll('.is-dragging').forEach(function(node) {
+                node.classList.remove('is-dragging');
+            });
+            clearGroupDropTargets();
+        });
+        selectedListEl.addEventListener('dragover', function(e) {
+            let target = dropTargetFor(e.target);
+            if (!target) return;
+            e.preventDefault();
+            if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+            highlightDropTarget(target);
+        });
+        selectedListEl.addEventListener('dragleave', function(e) {
+            let target = dropTargetFor(e.target);
+            if (target && target.element) target.element.classList.remove('is-drop');
+        });
+        selectedListEl.addEventListener('drop', function(e) {
+            let target = dropTargetFor(e.target);
+            if (!target) return;
+            e.preventDefault();
+            let groupId = e.dataTransfer ? e.dataTransfer.getData('text/x-sdmp3-group') : '';
+            let path = e.dataTransfer ? e.dataTransfer.getData('text/x-sdmp3-path') : '';
+            clearGroupDropTargets();
+            if (groupId) applyQueueDrop(target, {kind: 'group', value: Number(groupId)});
+            else if (path) applyQueueDrop(target, {kind: 'path', value: path});
+        });
+
+        // ---- drag & drop with a finger: long-press, then move the chip -----
+        let queuePress = null;
+        let queueTouchDrag = null;
+
+        function clearQueuePress() {
+            if (queuePress && queuePress.timer) clearTimeout(queuePress.timer);
+            queuePress = null;
+        }
+
+        function removeDragGhost() {
+            if (queueTouchDrag && queueTouchDrag.ghost && queueTouchDrag.ghost.parentNode) {
+                queueTouchDrag.ghost.parentNode.removeChild(queueTouchDrag.ghost);
+            }
+            queueTouchDrag = null;
+            document.body.classList.remove('queue-dragging');
+            clearGroupDropTargets();
+        }
+
+        function moveDragGhost(x, y) {
+            if (!queueTouchDrag) return;
+            queueTouchDrag.ghost.style.left = x + 'px';
+            queueTouchDrag.ghost.style.top = y + 'px';
+            let node = document.elementFromPoint ? document.elementFromPoint(x, y) : null;
+            highlightDropTarget(dropTargetFor(node));
+        }
+
+        function startQueueTouchDrag() {
+            let press = queuePress;
+            if (!press) return;
+            clearQueuePress();
+            let ghost = document.createElement('div');
+            ghost.className = 'queue-drag-ghost';
+            ghost.textContent = press.label;
+            document.body.appendChild(ghost);
+            queueTouchDrag = {payload: press.payload, ghost: ghost};
+            document.body.classList.add('queue-dragging');
+            moveDragGhost(press.x, press.y);
+        }
+
+        selectedListEl.addEventListener('pointerdown', function(e) {
+            if (e.pointerType === 'mouse') return;
+            if (e.target.closest && e.target.closest('button, input, label, a')) return;
+            // Row first: a member sits inside a band, and dragging it must carry
+            // the item, never the container around it.
+            let row = e.target.closest ? e.target.closest('.selected-row[data-path]') : null;
+            let band = row ? null : (e.target.closest ? e.target.closest('.queue-band[data-gid]') : null);
+            if (!band && !row) return;
+            let nameNode = band ? band.querySelector('.queue-band-name')
+                                : row.querySelector('.selected-row-name');
+            clearQueuePress();
+            queuePress = {
+                startX: e.clientX, startY: e.clientY, x: e.clientX, y: e.clientY,
+                payload: band
+                    ? {kind: 'group', value: Number(band.getAttribute('data-gid'))}
+                    : {kind: 'path', value: row.getAttribute('data-path')},
+                label: ((nameNode && nameNode.textContent) || '').trim() || 'عنصر',
+                timer: setTimeout(startQueueTouchDrag, 260)
+            };
+            try { selectedListEl.setPointerCapture(e.pointerId); } catch (_e) {}
+        });
+
+        selectedListEl.addEventListener('pointermove', function(e) {
+            if (queueTouchDrag) {
+                if (e.cancelable) e.preventDefault();
+                moveDragGhost(e.clientX, e.clientY);
+                return;
+            }
+            if (!queuePress) return;
+            if (Math.abs(e.clientX - queuePress.startX) > 8 ||
+                Math.abs(e.clientY - queuePress.startY) > 8) {
+                clearQueuePress();
+                return;
+            }
+            queuePress.x = e.clientX;
+            queuePress.y = e.clientY;
+        });
+
+        selectedListEl.addEventListener('pointerup', function(e) {
+            clearQueuePress();
+            if (!queueTouchDrag) return;
+            let payload = queueTouchDrag.payload;
+            let node = document.elementFromPoint ? document.elementFromPoint(e.clientX, e.clientY) : null;
+            let target = dropTargetFor(node);
+            removeDragGhost();
+            applyQueueDrop(target, payload);
+        });
+
+        selectedListEl.addEventListener('pointercancel', function() {
+            clearQueuePress();
+            removeDragGhost();
+        });
+
+        // Once the long-press is active the finger moves the chip, not the list.
+        selectedListEl.addEventListener('touchmove', function(e) {
+            if (queueTouchDrag && e.cancelable) e.preventDefault();
+        }, {passive: false});
+
+        selectedListEl.addEventListener('contextmenu', function(e) {
+            if (queueTouchDrag) e.preventDefault();
         });
     }
 
@@ -6152,7 +6285,6 @@ HTML_TEMPLATE = """
         // search folder. Restoring after the tree has been requested keeps the
         // checkboxes in sync with the rows that arrive a moment later.
         restoreUiState();
-        restoreGroupSection();
         if (!searchScopePath) setSearchScope(currentSourceRoot, false);
         checkTransferStatus(); 
         renderQueue();
@@ -7886,32 +8018,53 @@ HTML_TEMPLATE = """
         return btn;
     }
 
-    // The selected-items list *is* the copy queue: `paths` is sent in Map order,
-    // so swapping two root positions here swaps them in `/transfer/start`.
-    // A root is a folder **or** a selected `.zip` (it becomes a folder when it
-    // is unpacked). Only roots move — a folder keeps DFS + natural sort inside
-    // it, and the plain file rows keep their slots so nothing else jumps around.
-    function moveRootInOrder(path, delta) {
+    // The arrows move a root **inside its own block**: a grouped item is ordered
+    // inside its copy folder (that array is what `startTransfer` sends), and an
+    // ungrouped root inside the queue Map. A root therefore never jumps into a
+    // folder by an arrow tap — assignment stays a deliberate action.
+    function blockOfPath(path) {
+        for (let i = 0; i < copyGroups.length; i++) {
+            if (copyGroups[i].paths.indexOf(path) !== -1) return {group: copyGroups[i]};
+        }
+        return {group: null};
+    }
+
+    function swapRootInList(list, path, delta) {
         function isRoot(p) { return selectedPaths.get(p) || isZipRoot(p); }
-        let keys = Array.from(selectedPaths.keys());
-        let roots = keys.filter(isRoot);
+        let roots = list.filter(isRoot);
         let at = roots.indexOf(path);
         let to = at < 0 ? -1 : at + (delta < 0 ? -1 : 1);
-        if (at < 0 || to < 0 || to >= roots.length) return;
-        let swapped = roots.slice();
-        let held = swapped[at];
-        swapped[at] = swapped[to];
-        swapped[to] = held;
-        let next = new Map();
+        if (at < 0 || to < 0 || to >= roots.length) return false;
+        let target = roots[to];
+        let ia = list.indexOf(path);
+        let ib = list.indexOf(target);
+        list[ia] = target;
+        list[ib] = path;
+        return true;
+    }
+
+    function moveRootInOrder(path, delta) {
+        let block = blockOfPath(path);
+        if (block.group) {
+            if (!swapRootInList(block.group.paths, path, delta)) return;
+            renderGroupUI();
+            flashMovedRow(path);
+            return;
+        }
+        // Ungrouped roots are the ones the Map order sends as `paths`; a grouped
+        // root is planned by its folder, so its Map slot no longer matters.
+        let original = Array.from(selectedPaths.keys());
+        let loose = original.filter(function(p) { return !groupNameForPath(p); });
+        if (!swapRootInList(loose, path, delta)) return;
+        let looseSet = new Set(loose);
         let cursor = 0;
-        keys.forEach(function(p) {
-            if (isRoot(p)) {
-                let moved = swapped[cursor];
-                // Keep the isDir flag of the element that lands in this slot.
-                next.set(moved, !!selectedPaths.get(moved));
+        let next = new Map();
+        original.forEach(function(p) {
+            if (looseSet.has(p)) {
+                next.set(loose[cursor], !!selectedPaths.get(loose[cursor]));
                 cursor += 1;
             } else {
-                next.set(p, false);
+                next.set(p, !!selectedPaths.get(p));
             }
         });
         selectedPaths = next;
@@ -7933,8 +8086,116 @@ HTML_TEMPLATE = """
         try { row.scrollIntoView({ block: 'nearest', behavior: 'auto' }); } catch (_e) {}
     }
 
-    // Rows are rebuilt with DOM nodes: a track named `01 "live".mp3` must not be
+    // A row is built with DOM nodes: a track named `01 "live".mp3` must not be
     // able to break out of an attribute or inject markup.
+    function queueRow(path, opts) {
+        opts = opts || {};
+        let isDir = !!selectedPaths.get(path);
+        let itemName = path.split('/').filter(Boolean).pop() || path;
+        let isRoot = isDir || isZipRoot(path);
+
+        let row = document.createElement('div');
+        row.className = 'selected-row' + (opts.member ? ' is-member' : '');
+        row.setAttribute('data-path', path);
+        row.draggable = true;
+
+        // Copy order sits at the row's far edge (first child in RTL), before
+        // the row checkbox: the queue is the first thing the eye meets.
+        if (isRoot) {
+            let idx = opts.roots && opts.roots.map.has(path) ? opts.roots.map.get(path) : 0;
+            let count = opts.roots ? opts.roots.count : 1;
+            let ctl = document.createElement('div');
+            ctl.className = 'order-ctl';
+            ctl.appendChild(orderButton('ico-arrow-up',
+                'تقديم «' + itemName + '» في ترتيب النسخ',
+                idx === 0, function() { moveRootInOrder(path, -1); }));
+            ctl.appendChild(orderButton('ico-arrow-down',
+                'تأخير «' + itemName + '» في ترتيب النسخ',
+                idx === count - 1, function() { moveRootInOrder(path, 1); }));
+            row.appendChild(ctl);
+        } else {
+            // Same slot, empty: a plain file cannot move, but its name has to
+            // start on the same vertical line as every folder's.
+            let slot = queueEl('span', 'order-slot');
+            slot.setAttribute('aria-hidden', 'true');
+            row.appendChild(slot);
+        }
+
+        let selectCheck = document.createElement('input');
+        selectCheck.type = 'checkbox';
+        selectCheck.className = 'selected-row-check bulk-item-check';
+        selectCheck.setAttribute('data-path', path);
+        selectCheck.setAttribute('aria-label', 'تحديد ' + itemName);
+        selectCheck.checked = bulkSelectedPaths.has(path);
+        row.appendChild(selectCheck);
+
+        if (isDir) {
+            let expanded = selectedBrowseExpanded.has(path);
+            let browseToggle = document.createElement('button');
+            browseToggle.type = 'button';
+            browseToggle.className = 'selected-browse-toggle root' + (expanded ? ' open' : '');
+            browseToggle.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+            browseToggle.setAttribute('aria-label',
+                (expanded ? 'طي' : 'فتح') + ' محتويات ' + itemName);
+            browseToggle.title = expanded ? 'طي محتويات المجلد' : 'فتح محتويات المجلد لاستثناء عناصر';
+            browseToggle.innerHTML = spriteIcon('ico-chevron-right');
+            browseToggle.onclick = function() { toggleSelectedBrowse(path); };
+            row.appendChild(browseToggle);
+        } else {
+            let slot = queueEl('span', 'selected-row-chevron-slot');
+            slot.setAttribute('aria-hidden', 'true');
+            row.appendChild(slot);
+        }
+
+        let iconEl = queueEl('span', 'selected-row-icon');
+        iconEl.innerHTML = isDir ? iconDir : fileIcon(itemName);
+        row.appendChild(iconEl);
+
+        let nameEl = queueEl('div', 'truncate-text selected-row-name', itemName);
+        nameEl.title = path;
+        row.appendChild(nameEl);
+
+        // Inside a copy folder the container already says where the row goes, so
+        // the chip would only repeat it. An ungrouped row keeps the dashed chip
+        // as its assignment shortcut (the touch path next to drag & drop).
+        if (!opts.member) {
+            let gname = groupNameForPath(path);
+            let chip = document.createElement('button');
+            chip.type = 'button';
+            chip.className = 'group-chip' + (gname ? '' : ' none');
+            chip.setAttribute('data-path', path);
+            chip.setAttribute('data-act', 'assign');
+            chip.title = gname
+                ? 'داخل «' + groupPathParts(gname).join(' › ') + '» — اضغط للتغيير'
+                : 'إسناد إلى مجلد';
+            chip.setAttribute('aria-label', gname
+                ? 'داخل مجلد ' + groupPathParts(gname).join(' ')
+                : 'إسناد إلى مجلد');
+            chip.innerHTML = spriteIcon('ico-folder');
+            if (gname) {
+                let chipLabel = document.createElement('span');
+                chipLabel.textContent = groupPathParts(gname).join(' › ');
+                chip.appendChild(chipLabel);
+            }
+            row.appendChild(chip);
+        }
+
+        let sizeEl = queueEl('span', 'selected-row-size');
+        let info = selectedSizes[path];
+        sizeEl.textContent = info ? info.formatted : '...';
+        row.appendChild(sizeEl);
+
+        let removeBtn = queueEl('button', 'selected-remove');
+        removeBtn.type = 'button';
+        removeBtn.setAttribute('aria-label', 'إزالة «' + itemName + '»');
+        removeBtn.title = 'إزالة من العناصر المحددة';
+        removeBtn.innerHTML = spriteIcon('ico-remove');
+        removeBtn.onclick = function() { unselectFromModal(path); };
+        row.appendChild(removeBtn);
+
+        return row;
+    }
+
     function renderSelectedRows() {
         let list = document.getElementById('selectedList');
         if (!list) return;
@@ -7947,6 +8208,7 @@ HTML_TEMPLATE = """
             return;
         }
 
+        // ---- bulk bar: the same batch controls as before -------------------
         let bulkBar = document.createElement('div');
         bulkBar.className = 'bulk-assign-bar';
         let allLabel = document.createElement('label');
@@ -7986,146 +8248,43 @@ HTML_TEMPLATE = """
         bulkBar.appendChild(removeButton);
         list.appendChild(bulkBar);
 
-        // A root's position here is its position in the copy queue, so the
-        // numbers cover folders **and selected .zip archives** (1..N, an archive
-        // is unpacked into a folder). Plain files are copied at their list spot
-        // but keep the folder's own natural order, so they get no number.
-        let orderedRoots = pathsArray.filter(function(p) {
+        // ---- the queue itself: folders first, then what has no folder -------
+        let rootTotal = pathsArray.filter(function(p) {
             return selectedPaths.get(p) || isZipRoot(p);
-        });
-        let rootIndex = new Map();
-        orderedRoots.forEach(function(p, i) { rootIndex.set(p, i); });
-        let rootCount = orderedRoots.length;
-        if (rootCount > 1) {
-            let hint = document.createElement('div');
-            hint.className = 'inline-note order-hint';
-            hint.textContent = 'ترتيب المجلدات والأرشيفات (zip) هو ترتيب النسخ — سهمَا طرف الصف يحركان العنصر، والملفات المفردة تُنسخ في مكانها.';
-            list.appendChild(hint);
+        }).length;
+        if (rootTotal > 1) {
+            list.appendChild(queueEl('div', 'inline-note order-hint',
+                'القائمة هي ترتيب النسخ: كل مجلد نسخ بترتيبه، ثم غير المسنَد. سهمَا العنصر يحرّكانه داخل مجلده فقط.'));
         }
 
-        pathsArray.forEach(function(path) {
-            let isDir = selectedPaths.get(path);
-            let itemName = path.split('/').filter(Boolean).pop() || path;
-            let isRoot = isDir || isZipRoot(path);
-
-            let row = document.createElement('div');
-            row.className = 'selected-row';
-            row.setAttribute('data-path', path);
-            row.draggable = true;
-            row.addEventListener('dragstart', function(e) {
-                e.dataTransfer.setData('text/x-sdmp3-path', path);
-                e.dataTransfer.effectAllowed = 'move';
-                row.classList.add('is-dragging');
+        let orderPositions = groupOrderPositions();
+        queueBlocks().forEach(function(block) {
+            if (!block.group) {
+                if (!block.paths.length) return;
+                list.appendChild(queueLooseHead(block.paths));
+                let looseRoots = blockRootPositions(block.paths);
+                block.paths.forEach(function(path) {
+                    list.appendChild(queueRow(path, {member: false, roots: looseRoots}));
+                    if (selectedPaths.get(path) && selectedBrowseExpanded.has(path)) {
+                        list.appendChild(renderSelectedBrowseBranch(path, 1));
+                    }
+                });
+                return;
+            }
+            list.appendChild(queueBand(block.group, orderPositions[block.group.id] || null));
+            if (!block.paths.length) {
+                list.appendChild(queueEmptyHint(block.group));
+                return;
+            }
+            let wrap = queueEl('div', 'queue-members');
+            let roots = blockRootPositions(block.paths);
+            block.paths.forEach(function(path) {
+                wrap.appendChild(queueRow(path, {member: true, roots: roots}));
+                if (selectedPaths.get(path) && selectedBrowseExpanded.has(path)) {
+                    wrap.appendChild(renderSelectedBrowseBranch(path, 1));
+                }
             });
-            row.addEventListener('dragend', function() {
-                row.classList.remove('is-dragging');
-                clearGroupDropTargets();
-            });
-
-            // Copy order sits at the row's far edge (first child in RTL), before
-            // the row checkbox: the queue is the first thing the eye meets.
-            if (isRoot) {
-                let idx = rootIndex.has(path) ? rootIndex.get(path) : 0;
-                let ctl = document.createElement('div');
-                ctl.className = 'order-ctl';
-                ctl.appendChild(orderButton('ico-arrow-up',
-                    'تقديم «' + itemName + '» في ترتيب النسخ',
-                    idx === 0, function() { moveRootInOrder(path, -1); }));
-                ctl.appendChild(orderButton('ico-arrow-down',
-                    'تأخير «' + itemName + '» في ترتيب النسخ',
-                    idx === rootCount - 1, function() { moveRootInOrder(path, 1); }));
-                row.appendChild(ctl);
-            } else {
-                // Same slot, empty: a plain file cannot move, but its name has to
-                // start on the same vertical line as every folder's.
-                let slot = document.createElement('span');
-                slot.className = 'order-slot';
-                slot.setAttribute('aria-hidden', 'true');
-                row.appendChild(slot);
-            }
-
-            let selectCheck = document.createElement('input');
-            selectCheck.type = 'checkbox';
-            selectCheck.className = 'selected-row-check bulk-item-check';
-            selectCheck.setAttribute('data-path', path);
-            selectCheck.setAttribute('aria-label', 'تحديد ' + itemName);
-            selectCheck.checked = bulkSelectedPaths.has(path);
-            row.appendChild(selectCheck);
-
-            if (isDir) {
-                let expanded = selectedBrowseExpanded.has(path);
-                let browseToggle = document.createElement('button');
-                browseToggle.type = 'button';
-                browseToggle.className = 'selected-browse-toggle root' + (expanded ? ' open' : '');
-                browseToggle.setAttribute('aria-expanded', expanded ? 'true' : 'false');
-                browseToggle.setAttribute('aria-label',
-                    (expanded ? 'طي' : 'فتح') + ' محتويات ' + itemName);
-                browseToggle.title = expanded ? 'طي محتويات المجلد' : 'فتح محتويات المجلد لاستثناء عناصر';
-                browseToggle.innerHTML = spriteIcon('ico-chevron-right');
-                browseToggle.onclick = function() { toggleSelectedBrowse(path); };
-                row.appendChild(browseToggle);
-            } else {
-                let slot = document.createElement('span');
-                slot.className = 'selected-row-chevron-slot';
-                slot.setAttribute('aria-hidden', 'true');
-                row.appendChild(slot);
-            }
-
-            let iconEl = document.createElement('span');
-            iconEl.className = 'selected-row-icon';
-            iconEl.innerHTML = isDir ? iconDir : fileIcon(itemName);
-            row.appendChild(iconEl);
-
-            let nameEl = document.createElement('div');
-            nameEl.className = 'truncate-text selected-row-name';
-            nameEl.textContent = itemName;
-            nameEl.title = path;
-            row.appendChild(nameEl);
-
-            // The folder chip is the per-item assignment control (the bulk bar
-            // does the same for a batch). Unassigned rows keep it as a dashed
-            // icon only: no words, no second line.
-            let gname = groupNameForPath(path);
-            let chip = document.createElement('button');
-            chip.type = 'button';
-            chip.className = 'group-chip' + (gname ? '' : ' none');
-            chip.setAttribute('data-path', path);
-            chip.setAttribute('data-act', 'assign');
-            chip.title = gname
-                ? 'داخل «' + groupPathParts(gname).join(' › ') + '» — اضغط للتغيير'
-                : 'إسناد إلى مجلد';
-            chip.setAttribute('aria-label', gname
-                ? 'داخل مجلد ' + groupPathParts(gname).join(' ')
-                : 'إسناد إلى مجلد');
-            chip.innerHTML = spriteIcon('ico-folder');
-            if (gname) {
-                let chipLabel = document.createElement('span');
-                // The folder name only: the icon already says what the chip is,
-                // and «داخل:» on every grouped row was costing the file name.
-                chipLabel.textContent = groupPathParts(gname).join(' › ');
-                chip.appendChild(chipLabel);
-            }
-            row.appendChild(chip);
-
-            let sizeEl = document.createElement('span');
-            sizeEl.className = 'selected-row-size';
-            let info = selectedSizes[path];
-            sizeEl.textContent = info ? info.formatted : '...';
-            row.appendChild(sizeEl);
-
-            let removeBtn = document.createElement('button');
-            removeBtn.type = 'button';
-            removeBtn.className = 'selected-remove';
-            removeBtn.setAttribute('aria-label', 'إزالة «' + itemName + '»');
-            removeBtn.title = 'إزالة من العناصر المحددة';
-            removeBtn.innerHTML = spriteIcon('ico-remove');
-            removeBtn.onclick = function () { unselectFromModal(path); };
-            row.appendChild(removeBtn);
-
-            list.appendChild(row);
-            if (isDir && selectedBrowseExpanded.has(path)) {
-                list.appendChild(renderSelectedBrowseBranch(path, 1));
-            }
+            list.appendChild(wrap);
         });
 
         if (excludedPaths.size > 0) {
@@ -8147,7 +8306,7 @@ HTML_TEMPLATE = """
                 addBtn.className = 'btn btn-outline';
                 addBtn.style.cssText = 'padding: 6px 10px; font-size: calc(12px * var(--font-scale)); flex-shrink: 0;';
                 addBtn.textContent = 'إرجاع';
-                addBtn.onclick = function () { reincludeFromModal(path, false); };
+                addBtn.onclick = function() { reincludeFromModal(path, false); };
                 row.appendChild(nameEl);
                 row.appendChild(addBtn);
                 list.appendChild(row);
@@ -8155,13 +8314,13 @@ HTML_TEMPLATE = """
         }
         updateBulkSelectionControls();
         list.scrollTop = keepScroll;
+        bindGroupRenameInput();
     }
 
-    // «إزالة المحدد»: the ticked rows leave the copy list in one tap. The undo
-    // line is not a confirm dialog — the tap stays instant and the mistake is
-    // still reversible for a few seconds.
-    let bulkUndoState = [];
+    // One undo line serves both mistakes: removing rows and merging folders.
+    // It is not a confirm dialog — the tap stays instant and is still reversible.
     let bulkUndoTimer = 0;
+    let queueUndoAction = null;
 
     function removeBulkSelection(paths) {
         let keys = Array.from(selectedPaths.keys());
@@ -8175,42 +8334,43 @@ HTML_TEMPLATE = """
         if (!removed.length) return;
         bulkSelectedPaths.clear();
         dropFromSelection(removed.map(function(item) { return item.path; }));
-        showBulkUndo(removed);
-    }
-
-    function showBulkUndo(removed) {
-        let box = document.getElementById('bulkUndo');
-        if (!box) return;
-        bulkUndoState = removed;
-        box.innerHTML = '';
-        let text = document.createElement('span');
-        text.textContent = removed.length === 1
+        let text = removed.length === 1
             ? 'أُزيل عنصر واحد من قائمة النسخ.'
             : 'أُزيل ' + removed.length + ' عناصر من قائمة النسخ.';
-        let undo = document.createElement('button');
+        showQueueUndo(text, function() { restoreBulkRemoval(removed); });
+    }
+
+    function showQueueUndo(text, action) {
+        let box = document.getElementById('bulkUndo');
+        if (!box) return;
+        queueUndoAction = typeof action === 'function' ? action : null;
+        box.innerHTML = '';
+        box.appendChild(queueEl('span', '', text));
+        let undo = queueEl('button', 'btn btn-outline btn-sm', 'تراجع');
         undo.type = 'button';
-        undo.className = 'btn btn-outline btn-sm';
-        undo.textContent = 'تراجع';
-        undo.onclick = undoBulkRemoval;
-        box.appendChild(text);
+        undo.onclick = runQueueUndo;
         box.appendChild(undo);
         box.style.display = 'flex';
         clearTimeout(bulkUndoTimer);
         bulkUndoTimer = setTimeout(hideBulkUndo, 8000);
     }
 
+    function runQueueUndo() {
+        let action = queueUndoAction;
+        hideBulkUndo();
+        if (action) action();
+    }
+
     function hideBulkUndo() {
         clearTimeout(bulkUndoTimer);
         bulkUndoTimer = 0;
-        bulkUndoState = [];
+        queueUndoAction = null;
         let box = document.getElementById('bulkUndo');
         if (box) { box.style.display = 'none'; box.innerHTML = ''; }
     }
 
-    function undoBulkRemoval() {
-        let removed = bulkUndoState || [];
-        hideBulkUndo();
-        if (!removed.length) return;
+    function restoreBulkRemoval(removed) {
+        if (!removed || !removed.length) return;
         removed.forEach(function(item) {
             includePath(item.path, item.isDir);
             if (!item.group) return;
@@ -8912,26 +9072,24 @@ HTML_TEMPLATE = """
         let verifyContentEl = document.getElementById('verifyContentAfterCopy');
         let verifyContent = verifyContentEl ? verifyContentEl.checked : false;
 
-        // The list order is the copy order. A group is planned as its own
-        // segment, so its paths must follow that same order - otherwise the
-        // arrows would stop mattering inside a copy folder.
-        let masterOrder = new Map();
-        Array.from(selectedPaths.keys()).forEach(function(p, i) { masterOrder.set(p, i); });
-        function inCopyOrder(paths) {
-            return paths.slice().sort(function(a, b) {
-                let ia = masterOrder.has(a) ? masterOrder.get(a) : Number.MAX_SAFE_INTEGER;
-                let ib = masterOrder.has(b) ? masterOrder.get(b) : Number.MAX_SAFE_INTEGER;
-                return ia - ib;
-            });
-        }
+        // The list order is the copy order. A copy folder is a segment the
+        // worker plans on its own, so its member order is exactly the order
+        // shown under its band: the arrows edit that array, and it is sent as
+        // stored. Ungrouped roots keep the Map order.
+        let usedGroups = copyGroups.filter(function(g) {
+            return g.paths.some(function(p) { return selectedPaths.has(p); });
+        });
 
         let reqData = {
             dest: dest,
             paths: Array.from(selectedPaths.keys()),
             excludes: Array.from(excludedPaths),
-            groups: copyGroups
-                .filter(function(g) { return g.paths.length > 0; })
-                .map(function(g) { return { name: g.name, paths: inCopyOrder(g.paths) }; }),
+            groups: usedGroups.map(function(g) {
+                return {
+                    name: g.name,
+                    paths: g.paths.filter(function(p) { return selectedPaths.has(p); })
+                };
+            }),
             verify: (verifyEl ? verifyEl.checked : true) || verifyContent,
             verify_content: verifyContent,
             confirm_merge: !!confirmMerge,
