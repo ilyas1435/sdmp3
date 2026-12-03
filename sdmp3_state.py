@@ -28,7 +28,7 @@ SAVED_OPERATIONS_FILE = 'saved_operations.json'
 SETTINGS_VERSION = 3
 HISTORY_VERSION = 1
 INDEX_SETTINGS_VERSION = 2
-SAVED_OPERATIONS_VERSION = 1
+SAVED_OPERATIONS_VERSION = 2
 
 # "the last 25" is the product decision; keep it in one place.
 HISTORY_ITEM_LIMIT = 25
@@ -241,6 +241,55 @@ def save_index_settings(settings):
     return save_json(state_file(INDEX_SETTINGS_FILE), payload)
 
 
+SAVED_OPERATION_TREE_DEPTH = 12
+SAVED_OPERATION_NAME_MAX = 80
+
+
+def _clean_saved_tree(raw_tree, selected, seen_paths, depth=0):
+    """Return a safe queue tree, or None when the shape is broken.
+
+    The tree is only the order and the created containers of an already
+    validated selection: every path must be one of ``selected`` exactly once,
+    and two created folders inside one folder cannot share a name (FAT is
+    case-insensitive). ``seen_paths`` is filled in place so the caller can
+    prove the tree covers the whole selection.
+    """
+    if depth > SAVED_OPERATION_TREE_DEPTH or not isinstance(raw_tree, list):
+        return None
+    nodes = []
+    names = set()
+    for item in raw_tree:
+        if not isinstance(item, dict):
+            return None
+        children = _clean_saved_tree(item.get('children', []), selected, seen_paths, depth + 1)
+        if children is None:
+            return None
+        kind = item.get('kind')
+        if kind == 'path':
+            path = item.get('path')
+            if (not isinstance(path, str) or not path.startswith('/')
+                    or len(path) > 4096 or '\x00' in path
+                    or path not in selected or path in seen_paths):
+                return None
+            seen_paths.add(path)
+            nodes.append({'kind': 'path', 'path': path, 'children': children})
+        elif kind == 'created':
+            name = item.get('name')
+            if not isinstance(name, str):
+                return None
+            name = name.strip()
+            if not name or len(name) > SAVED_OPERATION_NAME_MAX:
+                return None
+            key = name.casefold()
+            if key in names:
+                return None
+            names.add(key)
+            nodes.append({'kind': 'created', 'name': name, 'children': children})
+        else:
+            return None
+    return nodes
+
+
 def _saved_operation_record(raw):
     """Return a safe persisted operation shape, or None for a broken record."""
     if not isinstance(raw, dict):
@@ -300,6 +349,16 @@ def _saved_operation_record(raw):
             return None
         clean_groups.append({'name': group_name, 'paths': list(group_paths)})
 
+    # New operations also carry the queue tree (order + created folders). An
+    # operation written before v3.36 only has `groups` and is still valid.
+    clean_tree = None
+    raw_tree = raw.get('tree')
+    if raw_tree is not None:
+        seen_tree = set()
+        clean_tree = _clean_saved_tree(raw_tree, seen_paths, seen_tree)
+        if clean_tree is None or seen_tree != seen_paths:
+            return None
+
     created = raw.get('created', 0)
     updated = raw.get('updated', created)
     if (not isinstance(created, int) or isinstance(created, bool)
@@ -311,6 +370,7 @@ def _saved_operation_record(raw):
         'paths': clean_paths,
         'excludes': clean_excludes,
         'groups': clean_groups,
+        'tree': clean_tree,
         'created': created,
         'updated': updated,
     }

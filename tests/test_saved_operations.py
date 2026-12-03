@@ -75,6 +75,37 @@ class SavedOperationApiTests(unittest.TestCase):
             self.client.get('/api/saved_operations/' + operation_id).status_code, 404
         )
 
+    def test_update_accepts_a_queue_tree_without_a_legacy_groups_field(self):
+        # The page sends `tree` (order + created folders), not `groups`; an
+        # update must accept it and keep the created folders, including an
+        # empty one, on the round trip.
+        created = self.client.post('/api/saved_operations', json=self.payload())
+        operation_id = created.get_json()['operation']['id']
+        tree = [
+            {'kind': 'created', 'name': 'Albums', 'children': [
+                {'kind': 'path', 'path': '/sdcard/Music/Album', 'children': []},
+                {'kind': 'path', 'path': '/sdcard/Music/track.mp3', 'children': []},
+            ]},
+            {'kind': 'created', 'name': 'Empty nested', 'children': [
+                {'kind': 'created', 'name': 'Inner', 'children': []},
+            ]},
+        ]
+        updated = self.client.put('/api/saved_operations/' + operation_id, json={
+            'name': 'With created folders',
+            'paths': [
+                {'path': '/sdcard/Music/Album', 'is_dir': True},
+                {'path': '/sdcard/Music/track.mp3', 'is_dir': False},
+            ],
+            'excludes': ['/sdcard/Music/Album/skip.mp3'],
+            'tree': tree,
+        })
+        self.assertEqual(updated.status_code, 200)
+        loaded = self.client.get('/api/saved_operations/' + operation_id).get_json()['operation']
+        self.assertEqual(loaded['tree'], tree)
+        self.assertEqual(loaded['groups'], [])
+        summary = self.client.get('/api/saved_operations').get_json()['operations'][0]
+        self.assertEqual(summary['group_count'], 3)
+
     def test_rename_only_and_duplicate_names_are_handled(self):
         first = self.client.post('/api/saved_operations', json=self.payload()).get_json()['operation']
         second_payload = self.payload('Other operation')

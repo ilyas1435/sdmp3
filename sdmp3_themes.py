@@ -151,6 +151,7 @@ TOKEN_ORDER = (
     '--shadow-soft', '--shadow-strong', '--shadow-card',
     '--rule', '--field-line', '--bar-bg', '--bar-line', '--num-font',
     '--card-rgb', '--card-2-rgb', '--field-rgb', '--bar-rgb',
+    '--file-audio', '--file-archive',
     '--radius',
 )
 
@@ -222,6 +223,12 @@ def build_tokens(defn):
         '--bar-rgb': rgb_channels(defn['card']),
         '--radius': defn.get('radius', '12px'),
     }
+
+    # File-type marks reuse the palette instead of inventing a hue: an archive
+    # is an accented file, audio is the theme's own red. Derived here so a new
+    # theme gets both for free and no template ever carries a colour literal.
+    tokens['--file-audio'] = defn['danger']
+    tokens['--file-archive'] = defn['accent']
 
     # Accent family: all four alphas come from the same hue.
     tokens['--accent-soft'] = rgba(defn['accent'], 0.18)

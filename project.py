@@ -3424,6 +3424,10 @@ HTML_TEMPLATE = """
         .children.open { display: block; }
 
         .row-actions { display:flex; gap:6px; margin-inline-start:auto; flex-shrink:0; padding-inline-start:10px; }
+        /* Browsing is about names. Rename/delete and the file size are one
+           switch away in الإعدادات › عام instead of taking row space. */
+        #treeContainer.hide-row-actions .row-actions { display:none; }
+        #treeContainer.hide-file-size .file-size { display:none; }
         /* Files in the picker keep their size on the far side, so the delete and
            rename buttons line up with the folder rows above them. */
         .picker-file-row .row-actions { margin-inline-start: 0; padding-inline-start: 6px; }
@@ -3782,6 +3786,7 @@ HTML_TEMPLATE = """
         .modal-content.modal-selected { height: min(84vh, 760px); max-height: 84vh; position: relative; overflow: hidden; }
         .selected-head { display:flex; flex-direction:column; gap:9px; flex-shrink:0; padding-bottom:10px; border-bottom:1px solid var(--border); }
         .selected-title-row { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; }
+        .selected-title-main { display:flex; align-items:center; gap:8px; min-width:0; }
         .selected-operation-actions { display:flex; align-items:center; gap:4px; flex-wrap:wrap; }
         .selected-operation-actions .btn { min-height:34px; padding:6px 9px; }
         .saved-operation-active { color:var(--accent-text); font-size:calc(11px * var(--font-scale)); overflow-wrap:anywhere; }
@@ -3800,7 +3805,9 @@ HTML_TEMPLATE = """
         .selected-meta-row .selected-stats { flex:1 1 120px; min-width:0; }
         /* Three tools, one line, all icon-only: the window has a tree to show,
            and the saved list is one tap away behind the bookmark. */
-        .selected-tools { display:flex; align-items:center; gap:5px; flex-wrap:wrap; }
+        .selected-tools { display:flex; align-items:center; gap:4px; flex-wrap:nowrap; }
+        .selected-tools .tool-btn { width:29px; height:29px; min-height:29px; padding:0; }
+        .selected-tools .tool-btn .icon { width:15px; height:15px; }
         .tool-btn { display:inline-flex; align-items:center; justify-content:center; gap:5px;
             min-height:34px; padding:0 10px; border-radius:8px; cursor:pointer;
             border:1px solid var(--border); background:var(--surface-card); color:var(--text);
@@ -3849,8 +3856,6 @@ HTML_TEMPLATE = """
         .saved-save-row input { flex:1 1 140px; min-width:0; margin-bottom:0; min-height:40px;
             padding:9px 12px; }
         .saved-save-row .btn { flex:0 0 auto; min-height:36px; }
-        .saved-save-note { font-size:calc(10.5px * var(--font-scale)); color:var(--text-muted);
-            line-height:1.5; }
         .saved-operation-row-chips { display:flex; gap:4px; flex-wrap:wrap; }
         .saved-op-chip { font-size:calc(10px * var(--font-scale)); color:var(--text-muted);
             background:var(--surface-card); border:1px solid var(--border);
@@ -3863,6 +3868,11 @@ HTML_TEMPLATE = """
         .saved-operation-row-name { color:var(--text); font-size:calc(13px * var(--font-scale)); font-weight:600; overflow-wrap:anywhere; }
         .saved-operation-row-actions { display:flex; gap:4px; flex-wrap:wrap; }
         .saved-operation-row-actions .btn { min-height:34px; padding:6px 8px; }
+        .saved-operation-row-actions .btn.icon-only { width:34px; min-width:34px; padding:0; }
+        .saved-operation-row-actions .btn.icon-only .icon { width:16px; height:16px; }
+        .saved-operation-row-actions .btn.is-danger { color:var(--danger-ink); border-color:var(--danger-line); }
+        .saved-operation-row-actions .btn.is-danger:hover { background:var(--danger-soft); }
+        .saved-operation-row-actions button.is-loading .icon { display:none; }
         .modal-content.modal-save-operation-name { max-width:420px; }
         @media (max-width: 380px) {
             .selected-operation-actions { gap:3px; }
@@ -3910,9 +3920,8 @@ HTML_TEMPLATE = """
         .queue-children .selected-row { padding:6px; }
         .queue-children.queue-depth-2 { margin-inline-start:30px; }
         .queue-children.queue-depth-3 { margin-inline-start:46px; }
-        .queue-empty-hint { margin:0 0 4px; margin-inline-start:14px; padding:7px 10px;
-            border:1px dashed var(--field-line); border-radius:9px; text-align:center;
-            color:var(--text-muted); font-size:calc(10.5px * var(--font-scale)); }
+        .queue-empty-tag { flex-shrink:0; color:var(--text-muted);
+            font-size:calc(10px * var(--font-scale)); }
         .queue-empty-selection { padding:16px 10px; text-align:center; color:var(--text-muted);
             border:1px dashed var(--field-line); border-radius:10px;
             font-size:calc(11.5px * var(--font-scale)); line-height:1.6; }
@@ -4158,6 +4167,7 @@ HTML_TEMPLATE = """
          sprite's stroke-only defaults. -->
     <symbol id="ico-remove" viewBox="0 0 1024 1024"><path fill="currentColor" stroke="none" d="M352 480h320a32 32 0 1 1 0 64H352a32 32 0 0 1 0-64z"></path><path fill="currentColor" stroke="none" d="M512 896a384 384 0 1 0 0-768 384 384 0 0 0 0 768zm0 64a448 448 0 1 1 0-896 448 448 0 0 1 0 896z"></path></symbol>
     <symbol id="ico-pencil" viewBox="0 0 24 24"><path d="M12 20h9"></path><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4z"></path></symbol>
+    <symbol id="ico-trash" viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path><path d="M10 11v6"></path><path d="M14 11v6"></path><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path></symbol>
     <symbol id="ico-close" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></symbol>
     <symbol id="ico-chevron-right" viewBox="0 0 24 24"><polyline points="9 18 15 12 9 6"></polyline></symbol>
     <symbol id="ico-chevron-down" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"></polyline></symbol>
@@ -4431,7 +4441,18 @@ HTML_TEMPLATE = """
     <div class="modal-content modal-selected" onclick="event.stopPropagation()">
         <div class="selected-head">
             <div class="selected-title-row">
-                <h3 style="margin:0; font-size: calc(16px * var(--font-scale));">العناصر المحددة</h3>
+                <div class="selected-title-main">
+                    <h3 style="margin:0; font-size: calc(16px * var(--font-scale));">العناصر المحددة</h3>
+                    <div class="selected-tools">
+                        <button type="button" class="tool-btn icon-only" onclick="startNewGroup()"
+                                title="مجلد جديد فارغ" aria-label="مجلد جديد"><svg class="icon" aria-hidden="true"><use href="#ico-folder-plus"></use></svg></button>
+                        <button type="button" class="tool-btn icon-only is-sand" onclick="smartOrganizeGroups()"
+                                title="تنظيم ذكي: جمع المحدد في مجلد نسخ واحد" aria-label="تنظيم ذكي"><svg class="icon" aria-hidden="true"><use href="#ico-spark"></use></svg></button>
+                        <button type="button" id="savedOperationsBtn" class="tool-btn is-accent icon-only"
+                                title="العمليات المحفوظة" aria-label="العمليات المحفوظة"
+                                onclick="openSavedOperationsModal()"><svg class="icon" aria-hidden="true"><use href="#ico-bookmark"></use></svg></button>
+                    </div>
+                </div>
                 <div class="selected-operation-actions">
                     <button class="btn btn-outline" style="padding: 6px 10px; border:none; box-shadow: none;" aria-label="إغلاق" onclick="document.getElementById('selectedModal').style.display='none'">
                     <svg class="icon" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
@@ -4441,15 +4462,6 @@ HTML_TEMPLATE = """
             <div id="savedOperationActiveLabel" class="saved-operation-active" style="display:none;"></div>
             <div class="selected-meta-row">
                 <div id="totalSizeSelected" class="selected-stats">جاري حساب المساحة...</div>
-                <div class="selected-tools">
-                    <button type="button" id="savedOperationsBtn" class="tool-btn is-accent icon-only"
-                            title="العمليات المحفوظة" aria-label="العمليات المحفوظة"
-                            onclick="openSavedOperationsModal()"><svg class="icon" aria-hidden="true"><use href="#ico-bookmark"></use></svg></button>
-                    <button type="button" class="tool-btn icon-only" onclick="startNewGroup()"
-                            title="مجلد جديد فارغ" aria-label="مجلد جديد"><svg class="icon" aria-hidden="true"><use href="#ico-folder-plus"></use></svg></button>
-                    <button type="button" class="tool-btn icon-only is-sand" onclick="smartOrganizeGroups()"
-                            title="تنظيم ذكي: جمع المحدد في مجلد نسخ واحد" aria-label="تنظيم ذكي"><svg class="icon" aria-hidden="true"><use href="#ico-spark"></use></svg></button>
-                </div>
             </div>
             <div id="groupStatusHint" class="check-hint" role="status" aria-live="polite"
                  aria-atomic="true" style="display:none; margin:0;"></div>
@@ -4475,10 +4487,12 @@ HTML_TEMPLATE = """
             </div>
             <button type="button" class="btn btn-outline btn-sm" id="savedOperationsUpdateBtn"
                     style="display:none;" onclick="updateActiveSavedOperation()">تحديث العملية</button>
-            <div class="saved-save-note">القائمة التي تراها الآن (العناصر والاستثناءات وشجرة المجلدات) تُحفظ كما هي. الوجهة تُختار عند بدء كل نسخة.</div>
         </div>
         <div id="savedOperationsStatus" class="settings-save-state" role="status"
              aria-live="polite" aria-atomic="true" aria-busy="false"></div>
+        <div class="saved-save-note" style="font-size:calc(10.5px * var(--font-scale)); color:var(--text-muted); margin-top:8px;">
+            التحديد والشجرة تُحفظ كما هي. اختر الوجهة يدوياً عند النسخ.
+        </div>
         <div id="savedOperationsList" class="saved-operations-list"></div>
         <div class="modal-footer">
             <button type="button" class="btn btn-outline" style="flex:1;" onclick="closeSavedOperationsModal()">إغلاق</button>
@@ -4642,6 +4656,24 @@ HTML_TEMPLATE = """
                             <svg class="icon settings-option-icon" aria-hidden="true"><use href="#ico-shield"></use></svg>
                             <span>مقارنة محتوى الملفات (أبطأ)
                                 <small class="settings-note">يقرأ المصدر والنسخة ويقارن SHA-256 لاكتشاف اختلاف المحتوى.</small>
+                            </span>
+                        </span>
+                    </label>
+                    <label class="settings-check-row" for="showRowActionsCheck">
+                        <input type="checkbox" id="showRowActionsCheck" class="checkbox" onchange="pickRowActions(this.checked)">
+                        <span class="settings-option-copy">
+                            <svg class="icon settings-option-icon" aria-hidden="true"><use href="#ico-pencil"></use></svg>
+                            <span>إظهار أيقونتي التعديل والحذف في مستعرض الملفات
+                                <small class="settings-note">مخفيتان افتراضياً ليبقى الصف أهدأ وأقصر.</small>
+                            </span>
+                        </span>
+                    </label>
+                    <label class="settings-check-row" for="showFileSizeCheck">
+                        <input type="checkbox" id="showFileSizeCheck" class="checkbox" onchange="pickFileSize(this.checked)">
+                        <span class="settings-option-copy">
+                            <svg class="icon settings-option-icon" aria-hidden="true"><use href="#ico-index"></use></svg>
+                            <span>إظهار حجم الملف في مستعرض الملفات
+                                <small class="settings-note">مخفي افتراضياً؛ الحجم الكلي يبقى في شريط التحديد.</small>
                             </span>
                         </span>
                     </label>
@@ -5540,8 +5572,6 @@ HTML_TEMPLATE = """
             : 'اكتب اسماً ثم Enter، ثم اسحب العناصر إليه.');
     }
 
-    // Deleting never loses anything: the children step up exactly where the
-    // folder was. A selected path also leaves the selection.
     // Deleting never loses anything: a container's children step up exactly
     // where the folder was. A selected path also leaves the selection.
     function deleteQueueNode(id) {
@@ -5609,7 +5639,6 @@ HTML_TEMPLATE = """
         node.name = name;
         groupRename = null;
         renderGroupUI();
-        setGroupStatus('تم تغيير الاسم.');
     }
 
     function uniqueGroupName(base) {
@@ -5751,6 +5780,9 @@ HTML_TEMPLATE = """
                 dot.title = 'مجلد منشأ يدوياً';
                 dot.setAttribute('aria-label', 'مجلد منشأ يدوياً');
                 row.appendChild(dot);
+            }
+            if (isCreated && !(node.children || []).length) {
+                row.appendChild(queueEl('span', 'queue-empty-tag', 'مجلد فارغ'));
             }
             if (isContainer) {
                 // A path row already ends with its own size, so its badge counts
@@ -6104,7 +6136,6 @@ HTML_TEMPLATE = """
             queueTree = restoreQueueNodes(before);
             renderGroupUI();
         });
-        setGroupStatus('تم التنظيم في ' + chosen.length + ' مجلد — راجع الشجرة قبل النسخ.');
     }
 
     // A compact read-out of the planned folders (created ones only): the pill
@@ -6596,11 +6627,18 @@ HTML_TEMPLATE = """
 
     const iconDir = `<svg class="icon" style="min-width:20px; color:var(--accent)" viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>`;
     const iconFile = `<svg class="icon" style="min-width:20px; color:var(--text-muted)" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg>`;
-    const iconZip = `<svg class="icon" style="min-width:20px; color:var(--text-muted)" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="11" y1="4" x2="11" y2="6"></line><line x1="13" y1="6" x2="13" y2="8"></line><line x1="11" y1="8" x2="11" y2="10"></line><line x1="13" y1="10" x2="13" y2="12"></line><rect x="10.5" y="13" width="3" height="4" rx=".5"></rect></svg>`;
+    const iconZip = `<svg class="icon" style="min-width:20px; color:var(--file-archive)" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="11" y1="4" x2="11" y2="6"></line><line x1="13" y1="6" x2="13" y2="8"></line><line x1="11" y1="8" x2="11" y2="10"></line><line x1="13" y1="10" x2="13" y2="12"></line><rect x="10.5" y="13" width="3" height="4" rx=".5"></rect></svg>`;
+    const iconAudio = `<svg class="icon" style="min-width:20px; color:var(--file-audio)" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 18v-6a9 9 0 0 1 18 0v6"></path><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3z"></path><path d="M3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"></path></svg>`;
     // A `.zip` is unpacked automatically on copy, so it gets its own glyph in
-    // every list that shows files (tree, search, picker, selection).
+    // every list that shows files (tree, search, picker, selection); audio gets
+    // headphones, because that is what the folder is for.
+    function isAudioRoot(name) {
+        return /\\.(mp3|m4a|m4b|aac|wav|ogg|oga|opus|flac|wma)$/i.test(String(name || ''));
+    }
     function fileIcon(name) {
-        return isZipRoot(name) ? iconZip : iconFile;
+        if (isZipRoot(name)) return iconZip;
+        if (isAudioRoot(name)) return iconAudio;
+        return iconFile;
     }
     // A selected `.zip` is unpacked into a folder named after the archive, so
     // for copy order it is a root exactly like a directory — the selected list
@@ -6653,6 +6691,7 @@ HTML_TEMPLATE = """
     });
 
     window.onload = function() {
+        applyBrowserPrefs();
         syncStorageCards('source', currentSourceRoot);
         let savedDest = localStorage.getItem('joc_last_dest');
         if (savedDest) {
@@ -8223,6 +8262,34 @@ HTML_TEMPLATE = """
 
     // The saved switch IS the consent: no per-copy prompt, so it also works
     // when Chrome was closed before the copy finished.
+    // ---- source browser density (localStorage, like the copy preferences) ----
+    function applyBrowserPrefs() {
+        let tree = document.getElementById('treeContainer');
+        if (!tree) return;
+        tree.classList.toggle('hide-row-actions',
+            localStorage.getItem('sdmp3_show_row_actions') !== '1');
+        tree.classList.toggle('hide-file-size',
+            localStorage.getItem('sdmp3_show_file_size') !== '1');
+    }
+
+    function pickRowActions(enabled) {
+        localStorage.setItem('sdmp3_show_row_actions', enabled ? '1' : '0');
+        applyBrowserPrefs();
+    }
+
+    function pickFileSize(enabled) {
+        localStorage.setItem('sdmp3_show_file_size', enabled ? '1' : '0');
+        applyBrowserPrefs();
+    }
+
+    (function restoreBrowserPrefs() {
+        let rows = document.getElementById('showRowActionsCheck');
+        if (rows) rows.checked = localStorage.getItem('sdmp3_show_row_actions') === '1';
+        let size = document.getElementById('showFileSizeCheck');
+        if (size) size.checked = localStorage.getItem('sdmp3_show_file_size') === '1';
+        applyBrowserPrefs();
+    })();
+
     function pickAutoSpoof(enabled) {
         let cb = document.getElementById('autoSpoofCheck');
         if (cb) cb.checked = !!enabled;
@@ -8292,20 +8359,19 @@ HTML_TEMPLATE = """
         let el = document.getElementById('totalSizeSelected');
         if (!el) return;
         let count = selectedPaths.size;
+        // Two numbers only: how many and how big. A healthy free-space note was
+        // repeating itself on every selection; the one case that matters — the
+        // selection does not fit — still speaks, briefly.
         let html = '<span>' + (count === 1 ? 'عنصر واحد' : count + ' عناصر') + '</span>' +
             '<span class="selected-stats-sep">·</span>' +
             '<span>الحجم <span class="num">' + formattedSize + '</span></span>';
-        if (currentDestFreeBytes > 0) {
-            let diff = currentDestFreeBytes - totalBytes;
-            let absDiff = Math.abs(diff);
-            let diffFmt = absDiff >= mbThreshold
-                ? (absDiff/(1024*1024*1024)).toFixed(2) + ' GB'
-                : (absDiff/(1024*1024)).toFixed(2) + ' MB';
+        if (currentDestFreeBytes > 0 && totalBytes > currentDestFreeBytes) {
+            let over = totalBytes - currentDestFreeBytes;
+            let overFmt = over >= mbThreshold
+                ? (over/(1024*1024*1024)).toFixed(2) + ' GB'
+                : (over/(1024*1024)).toFixed(2) + ' MB';
             html += '<span class="selected-stats-sep">·</span>' +
-                '<span class="selected-stats-note ' + (diff >= 0 ? 'ok' : 'bad') + '">' +
-                (diff >= 0 ? 'المساحة كافية (المتبقي ' + diffFmt + ')'
-                           : 'المساحة لا تكفي (عجز ' + diffFmt + ')') +
-                '</span>';
+                '<span class="selected-stats-note bad">لا تكفي (عجز ' + overFmt + ')</span>';
         }
         el.innerHTML = html;
     }
@@ -8413,13 +8479,9 @@ HTML_TEMPLATE = """
                 : selectedBrowseExpanded.has(node.path);
             if (!open) return;
             if (node.kind === 'created') {
+                if (!(node.children || []).length) return;
                 let wrap = queueEl('div', 'queue-children queue-depth-' + Math.min(depth + 1, 3));
-                if ((node.children || []).length) {
-                    renderQueueNodes(node.children, depth + 1, wrap, orderPositions);
-                } else {
-                    wrap.appendChild(queueEl('div', 'queue-empty-hint',
-                        'مجلد فارغ — اسحب عناصر إلى هنا، وسيُنشأ على الوجهة.'));
-                }
+                renderQueueNodes(node.children, depth + 1, wrap, orderPositions);
                 out.appendChild(wrap);
                 return;
             }
@@ -8873,7 +8935,6 @@ HTML_TEMPLATE = """
             });
             activeSavedOperationId = data.operation.id;
             activeSavedOperationName = data.operation.name;
-            setGroupStatus('حُفظت العملية «' + activeSavedOperationName + '». اختر الوجهة يدوياً عند النسخ.');
             updateSavedOperationControls();
             await loadSavedOperationsList();
             setSavedOperationsStatus('حُفظت العملية «' + activeSavedOperationName + '».', 'ok');
@@ -8931,15 +8992,16 @@ HTML_TEMPLATE = """
                 let actions = document.createElement('div');
                 actions.className = 'saved-operation-row-actions';
                 [
-                    ['load', 'تحميل'],
-                    ['rename', 'إعادة تسمية'],
-                    ['delete', 'حذف']
+                    ['load', 'تحميل العملية', 'ico-download', 'btn btn-primary btn-sm icon-only'],
+                    ['rename', 'إعادة تسمية', 'ico-pencil', 'btn btn-outline btn-sm icon-only'],
+                    ['delete', 'حذف العملية', 'ico-trash', 'btn btn-outline btn-sm icon-only is-danger']
                 ].forEach(function(action) {
                     let button = document.createElement('button');
                     button.type = 'button';
-                    button.className = action[0] === 'load'
-                        ? 'btn btn-primary btn-sm' : 'btn btn-outline btn-sm';
-                    button.textContent = action[1];
+                    button.className = action[3];
+                    button.setAttribute('aria-label', action[1]);
+                    button.title = action[1];
+                    button.innerHTML = spriteIcon(action[2]);
                     if (action[0] === 'load') {
                         button.setAttribute('data-saved-operation-load', operation.id);
                     }
@@ -9012,7 +9074,6 @@ HTML_TEMPLATE = """
             } else {
                 activeSavedOperationId = data.operation.id;
                 activeSavedOperationName = data.operation.name;
-                setGroupStatus('تم حفظ العملية. اختر الوجهة يدوياً عند النسخ.');
             }
             updateSavedOperationControls();
             if (document.getElementById('savedOperationsModal').style.display === 'flex') {
@@ -9038,7 +9099,6 @@ HTML_TEMPLATE = """
                  body: JSON.stringify(payload)}
             );
             activeSavedOperationName = data.operation.name;
-            setGroupStatus('تم تحديث العملية «' + activeSavedOperationName + '».');
             updateSavedOperationControls();
             await loadSavedOperationsList();
             setSavedOperationsStatus('تم تحديث العملية «' + activeSavedOperationName + '».', 'ok');
@@ -9291,11 +9351,7 @@ HTML_TEMPLATE = """
         if (sizeWarning) {
             issueMessage += (issueMessage ? '\\n' : '') + sizeWarning;
         }
-        if (issueMessage) {
-            setGroupStatus(issueMessage, 'warning');
-        } else {
-            setGroupStatus('تم تحميل العملية؛ راجع التحديد ثم اختر الوجهة وابدأ النسخ يدوياً.');
-        }
+        if (issueMessage) setGroupStatus(issueMessage, 'warning');
         updateSavedOperationControls();
         scheduleUiSave();
         return true;
@@ -11738,9 +11794,13 @@ def api_saved_operation(operation_id):
                for i, op in enumerate(operations)):
             return jsonify({'error': 'يوجد اسم محفوظ بهذا الوصف بالفعل'}), 409
 
-        configuration_keys = ('paths', 'excludes', 'groups')
-        if any(key in body for key in configuration_keys):
-            if not all(key in body for key in configuration_keys):
+        # A page from v3.36+ sends `tree`; an older one sends `groups`. Either
+        # is a complete configuration as long as the selection and its
+        # exclusions travel with it, so both shapes are accepted here.
+        configuration_keys = ('paths', 'excludes')
+        if any(key in body for key in configuration_keys + ('groups', 'tree')):
+            if (not all(key in body for key in configuration_keys)
+                    or not ('groups' in body or 'tree' in body)):
                 return jsonify({'error': 'بيانات التحديد والتنظيم غير مكتملة'}), 400
             payload, error = _saved_operation_payload(dict(body, name=name))
             if error:
