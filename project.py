@@ -3730,8 +3730,25 @@ HTML_TEMPLATE = """
            what the window is for, not the header. */
         .selected-meta-row { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
         .selected-meta-row .selected-stats { flex:1 1 120px; min-width:0; }
-        .selected-tools { display:flex; gap:6px; flex-wrap:wrap; }
-        .selected-tools .btn { min-height:32px; padding:5px 9px; }
+        /* Three tools, one line: saved operations keeps its word (it is the
+           destination of a saved selection), the two folder actions are
+           icon-only so the row never wraps on a phone. */
+        .selected-tools { display:flex; align-items:center; gap:5px; flex-wrap:wrap; }
+        .tool-btn { display:inline-flex; align-items:center; justify-content:center; gap:5px;
+            min-height:34px; padding:0 10px; border-radius:8px; cursor:pointer;
+            border:1px solid var(--border); background:var(--surface-card); color:var(--text);
+            font-family:inherit; font-size:calc(11.5px * var(--font-scale)); font-weight:600;
+            transition:border-color .12s ease, background .12s ease, color .12s ease; }
+        .tool-btn .icon { width:16px; height:16px; flex-shrink:0; }
+        .tool-btn.icon-only { width:34px; padding:0; }
+        .tool-btn:hover { border-color:var(--accent); }
+        .tool-btn:active { background:var(--accent-soft); }
+        .tool-btn.is-accent { border-color:var(--accent-line); background:var(--accent-soft);
+            color:var(--accent-text); }
+        .tool-btn.is-accent .icon { color:var(--accent-text); }
+        .tool-btn.is-sand { color:var(--sand-fill); border-color:var(--sand-fill); }
+        .tool-btn.is-sand .icon { color:var(--sand-fill); }
+        .tool-btn.is-sand:hover { border-color:var(--sand-fill); background:var(--surface-card-2); }
         /* The list is its own workspace surface (a step darker than the card),
            so the window reads as layers instead of one flat grey field. */
         .selected-list { flex:1 1 auto; min-height:0; overflow-y:auto; padding:9px;
@@ -3757,13 +3774,26 @@ HTML_TEMPLATE = """
         .selected-browse-name { min-width:0; flex:1; color:var(--text); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
         .selected-browse-message.error { color:var(--danger-ink); }
         .modal-content.modal-saved-operations { height:auto; max-height:min(84vh, 700px); max-height:min(84dvh, 700px); min-height:0; }
+        /* Saving is a card, not a second dialog: the name travels with the
+           selection it is about to describe. */
+        .saved-save-card { display:flex; flex-direction:column; gap:7px; padding:10px;
+            border:1px solid var(--accent-line); border-radius:11px; background:var(--accent-soft); }
+        .saved-save-row { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
+        .saved-save-row input { flex:1 1 140px; min-width:0; margin-bottom:0; min-height:40px;
+            padding:9px 12px; }
+        .saved-save-row .btn { flex:0 0 auto; min-height:36px; }
+        .saved-save-note { font-size:calc(10.5px * var(--font-scale)); color:var(--text-muted);
+            line-height:1.5; }
+        .saved-operation-row-chips { display:flex; gap:4px; flex-wrap:wrap; }
+        .saved-op-chip { font-size:calc(10px * var(--font-scale)); color:var(--text-muted);
+            background:var(--surface-card); border:1px solid var(--border);
+            border-radius:999px; padding:1px 7px; }
         .saved-operations-list { display:flex; flex-direction:column; gap:7px; min-height:0; max-height:55vh; max-height:55dvh;
             overflow-y:auto; overscroll-behavior:contain; padding:2px 1px; }
         .saved-operation-row { display:flex; align-items:center; gap:8px; flex-wrap:wrap; padding:9px 10px;
             border:1px solid var(--border); border-radius:10px; background:var(--surface-field); }
         .saved-operation-row-main { min-width:0; flex:1 1 130px; display:flex; flex-direction:column; gap:3px; }
         .saved-operation-row-name { color:var(--text); font-size:calc(13px * var(--font-scale)); font-weight:600; overflow-wrap:anywhere; }
-        .saved-operation-row-detail { color:var(--text-muted); font-size:calc(10.5px * var(--font-scale)); line-height:1.4; }
         .saved-operation-row-actions { display:flex; gap:4px; flex-wrap:wrap; }
         .saved-operation-row-actions .btn { min-height:34px; padding:6px 8px; }
         .modal-content.modal-save-operation-name { max-width:420px; }
@@ -3819,6 +3849,19 @@ HTML_TEMPLATE = """
         .queue-empty { margin:0 0 4px; margin-inline-start:14px; padding:7px 10px;
             border:1px dashed var(--border); border-radius:9px; text-align:center;
             color:var(--text-muted); font-size:calc(10.5px * var(--font-scale)); }
+        /* A nested copy folder is still the same band, only indented: the list is
+           flat by design, so depth is carried by a margin and nothing else. */
+        .queue-band.queue-depth-2 { margin-inline-start:16px; }
+        .queue-band.queue-depth-3 { margin-inline-start:32px; }
+        .queue-members.queue-depth-2 { margin-inline-start:30px; }
+        .queue-members.queue-depth-3 { margin-inline-start:46px; }
+        .queue-empty-selection { padding:16px 10px; text-align:center; color:var(--text-muted);
+            border:1px dashed var(--field-line); border-radius:10px;
+            font-size:calc(11.5px * var(--font-scale)); line-height:1.6; }
+        /* Dropping on the list's own surface (the margins beside the rows and the
+           space under the last one) means "the destination root". */
+        .selected-list.is-drop-root { border-color:var(--accent); border-style:dashed;
+            background:var(--accent-soft); box-shadow:inset 0 0 0 1px var(--accent-line); }
         .queue-loose-head { display:flex; align-items:center; gap:7px; padding:6px 8px;
             border:1px dashed var(--border); border-radius:10px; color:var(--text-muted);
             font-size:calc(11px * var(--font-scale)); margin-top:2px; }
@@ -3871,6 +3914,19 @@ HTML_TEMPLATE = """
         .bulk-select-all input { width:17px; height:17px; margin:0; accent-color:var(--accent); }
         .bulk-count { color:var(--text-muted); font-size:calc(10.5px * var(--font-scale)); }
         .bulk-assign-bar .btn { min-height:32px; padding:5px 9px; }
+        /* Assign / unassign are a pair of icon-only buttons: two long labels
+           were crowding the row, and the icons say it faster. */
+        .bulk-icon { width:32px; height:32px; min-height:32px; padding:0; flex:0 0 32px;
+            border:1px solid var(--border); border-radius:8px; background:none;
+            color:var(--text-muted); display:inline-flex; align-items:center;
+            justify-content:center; cursor:pointer;
+            transition:color .12s ease, border-color .12s ease, background .12s ease; }
+        .bulk-icon .icon { width:16px; height:16px; }
+        .bulk-icon.is-accent { color:var(--accent-text); border-color:var(--accent-line);
+            background:var(--accent-soft); }
+        .bulk-icon.is-sand { color:var(--sand-fill); border-color:var(--sand-fill); }
+        .bulk-icon:hover:not(:disabled) { border-color:currentColor; }
+        .bulk-icon:disabled { opacity:.35; cursor:not-allowed; }
         /* One tap removes every ticked row; the undo line keeps it safe. */
         .bulk-remove { width:32px; height:32px; min-height:32px; padding:0; flex:0 0 32px;
             border:1px solid var(--border); border-radius:8px; background:none; color:var(--text-muted);
@@ -3908,7 +3964,6 @@ HTML_TEMPLATE = """
             border-color:var(--accent); color:var(--accent-text); }
         .order-btn .icon { width:10px; height:10px; }
         .order-btn:disabled { opacity:.3; cursor:not-allowed; }
-        .order-hint { padding:7px 2px 0; }
         /* A row that just changed place flashes once, so the eye follows it. */
         .selected-row.is-moved { animation:orderFlash .5s ease-out; }
         @keyframes orderFlash { from { background:var(--accent-soft); border-color:var(--accent); } }
@@ -4061,6 +4116,12 @@ HTML_TEMPLATE = """
     <symbol id="ico-chevron-right" viewBox="0 0 24 24"><polyline points="9 18 15 12 9 6"></polyline></symbol>
     <symbol id="ico-chevron-down" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"></polyline></symbol>
     <symbol id="ico-folder" viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></symbol>
+    <!-- Queue controls: saved operations, a new copy folder, and moving a row
+         into / out of a copy folder. All stroke-only glyphs like the rest. -->
+    <symbol id="ico-bookmark" viewBox="0 0 24 24"><path d="M6 3h12a1 1 0 0 1 1 1v17l-7-4-7 4V4a1 1 0 0 1 1-1z"></path></symbol>
+    <symbol id="ico-folder-plus" viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path><line x1="12" y1="11" x2="12" y2="17"></line><line x1="9" y1="14" x2="15" y2="14"></line></symbol>
+    <symbol id="ico-folder-in" viewBox="0 0 24 24"><path d="M4 13v5a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5"></path><line x1="12" y1="3" x2="12" y2="13"></line><polyline points="8 9 12 13 16 9"></polyline></symbol>
+    <symbol id="ico-folder-out" viewBox="0 0 24 24"><path d="M4 13v5a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5"></path><line x1="12" y1="14" x2="12" y2="4"></line><polyline points="8 8 12 4 16 8"></polyline></symbol>
     <symbol id="ico-zip" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="11" y1="4" x2="11" y2="6"></line><line x1="13" y1="6" x2="13" y2="8"></line><line x1="11" y1="8" x2="11" y2="10"></line><line x1="13" y1="10" x2="13" y2="12"></line><rect x="10.5" y="13" width="3" height="4" rx=".5"></rect></symbol>
 </svg>
 <div id="appToast" class="app-toast" role="status" aria-live="polite"></div>
@@ -4326,13 +4387,6 @@ HTML_TEMPLATE = """
             <div class="selected-title-row">
                 <h3 style="margin:0; font-size: calc(16px * var(--font-scale));">العناصر المحددة</h3>
                 <div class="selected-operation-actions">
-                    <button type="button" id="saveOperationBtn" class="btn btn-outline btn-sm"
-                            title="حفظ التحديد والتنظيم" onclick="openSaveOperationDialog('create')">حفظ</button>
-                    <button type="button" class="btn btn-outline btn-sm" title="العمليات المحفوظة"
-                            onclick="openSavedOperationsModal()">المحفوظة</button>
-                    <button type="button" id="updateSavedOperationBtn" class="btn btn-outline btn-sm"
-                            style="display:none;" title="تحديث العملية المحفوظة من التحديد الحالي"
-                            onclick="updateActiveSavedOperation()">تحديث</button>
                     <button class="btn btn-outline" style="padding: 6px 10px; border:none; box-shadow: none;" aria-label="إغلاق" onclick="document.getElementById('selectedModal').style.display='none'">
                     <svg class="icon" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
                     </button>
@@ -4342,10 +4396,13 @@ HTML_TEMPLATE = """
             <div class="selected-meta-row">
                 <div id="totalSizeSelected" class="selected-stats">جاري حساب المساحة...</div>
                 <div class="selected-tools">
-                    <button type="button" class="btn btn-outline btn-sm" onclick="startNewGroup()"
-                            title="يُنشئ مجلد نسخ ويضع فيه العناصر المؤشّرة أو كل غير المسنَد"><svg class="icon" aria-hidden="true"><use href="#ico-plus"></use></svg> مجلد جديد</button>
-                    <button type="button" class="btn btn-outline btn-sm" onclick="smartOrganizeGroups()"
-                            title="يجمع كل المحدد في مجلد نسخ واحد باسم المصدر المشترك"><svg class="icon" aria-hidden="true"><use href="#ico-spark"></use></svg> تنظيم ذكي</button>
+                    <button type="button" id="savedOperationsBtn" class="tool-btn is-accent"
+                            title="العمليات المحفوظة" aria-label="العمليات المحفوظة"
+                            onclick="openSavedOperationsModal()"><svg class="icon" aria-hidden="true"><use href="#ico-bookmark"></use></svg><span>العمليات المحفوظة</span></button>
+                    <button type="button" class="tool-btn icon-only" onclick="startNewGroup()"
+                            title="مجلد جديد فارغ" aria-label="مجلد جديد"><svg class="icon" aria-hidden="true"><use href="#ico-folder-plus"></use></svg></button>
+                    <button type="button" class="tool-btn icon-only is-sand" onclick="smartOrganizeGroups()"
+                            title="تنظيم ذكي: جمع المحدد في مجلد نسخ واحد" aria-label="تنظيم ذكي"><svg class="icon" aria-hidden="true"><use href="#ico-spark"></use></svg></button>
                 </div>
             </div>
             <div id="groupStatusHint" class="check-hint" role="status" aria-live="polite"
@@ -4361,7 +4418,19 @@ HTML_TEMPLATE = """
 <div class="modal" id="savedOperationsModal" onclick="closeSavedOperationsModal(event)">
     <div class="modal-content modal-saved-operations" onclick="event.stopPropagation()">
         <h3 style="margin-top:0; font-size:calc(16px * var(--font-scale));">العمليات المحفوظة</h3>
-        <div class="settings-note">تُحفظ العناصر والاستثناءات ومجلدات النسخ فقط. اختر الوجهة عند بدء كل نسخة.</div>
+        <div class="saved-save-card">
+            <div class="saved-save-row">
+                <input type="text" id="savedOperationNameInput" maxlength="80" autocomplete="off"
+                       placeholder="اسم يميز العملية — مثال: ألبوم العائلة"
+                       aria-label="اسم العملية المحفوظة"
+                       onkeydown="if(event.key==='Enter') saveOperationFromCard()">
+                <button type="button" class="btn btn-primary btn-sm" id="savedOperationsSaveBtn"
+                        onclick="saveOperationFromCard()">حفظ التحديد الحالي</button>
+            </div>
+            <button type="button" class="btn btn-outline btn-sm" id="savedOperationsUpdateBtn"
+                    style="display:none;" onclick="updateActiveSavedOperation()">تحديث العملية</button>
+            <div class="saved-save-note">القائمة التي تراها الآن (العناصر والاستثناءات ومجلدات النسخ) تُحفظ كما هي. الوجهة تُختار عند بدء كل نسخة.</div>
+        </div>
         <div id="savedOperationsStatus" class="settings-save-state" role="status"
              aria-live="polite" aria-atomic="true" aria-busy="false"></div>
         <div id="savedOperationsList" class="saved-operations-list"></div>
@@ -5130,8 +5199,8 @@ HTML_TEMPLATE = """
 
     // The copy-folder list *is* the segment order: the worker plans each group in
     // the order it receives them, so the display order must be the array order
-    // (the arrows move a group in that array). A nested legacy group stays
-    // directly under its parent, deepest last.
+    // (the arrows move a group in that array). A nested group is a real path now
+    // ("A/B"), so it sits directly under its parent, deepest last.
     function groupRows() {
         let rows = [];
         function pushTree(node) {
@@ -5155,36 +5224,34 @@ HTML_TEMPLATE = """
         return rows;
     }
 
-    // Move one copy folder one step. Blocks move, not single rows: a legacy
-    // nested "A/B" always travels with its parent, so the segment order the
-    // worker sees stays the order shown on screen.
+    // "A/B/C" -> "a/b" (the folder that contains it, casefolded).
+    function groupParentKey(name) {
+        let parts = groupPathParts(name);
+        parts.pop();
+        return parts.join('/').toLowerCase();
+    }
+
+    // Move one copy folder one step **among its own siblings**: a root moves
+    // between roots, a nested folder between the folders of the same parent.
+    // groupRows() re-emits pre-order afterwards, so a folder always carries its
+    // own subtree and the array the worker receives matches the screen.
     function moveGroupInOrder(gid, delta) {
         let group = findGroup(gid);
         if (!group) return;
-        let rows = groupRows();
-        let roots = rows.filter(function(g) { return groupPathParts(g.name).length === 1; });
-        let at = roots.indexOf(group);
+        let parentKey = groupParentKey(group.name);
+        let siblings = groupRows().filter(function(candidate) {
+            return groupParentKey(candidate.name) === parentKey;
+        });
+        let at = siblings.indexOf(group);
         let to = at < 0 ? -1 : at + (delta < 0 ? -1 : 1);
-        if (at < 0 || to < 0 || to >= roots.length) return;
-        let swapped = roots.slice();
-        let held = swapped[at];
-        swapped[at] = swapped[to];
-        swapped[to] = held;
-        let ordered = [];
-        swapped.forEach(function(root) {
-            let key = groupPathKey(root.name);
-            rows.forEach(function(candidate) {
-                let ckey = groupPathKey(candidate.name);
-                if (candidate === root || ckey.indexOf(key + '/') === 0) ordered.push(candidate);
-            });
-        });
-        // A legacy child whose parent is gone is not part of any block: keep it
-        // (deletable) at the end rather than losing it.
-        rows.forEach(function(candidate) {
-            if (ordered.indexOf(candidate) === -1) ordered.push(candidate);
-        });
-        if (ordered.length !== copyGroups.length) return;
-        copyGroups = ordered;
+        if (at < 0 || to < 0 || to >= siblings.length) return;
+        let other = siblings[to];
+        let i = copyGroups.indexOf(group);
+        let j = copyGroups.indexOf(other);
+        if (i < 0 || j < 0) return;
+        copyGroups[i] = other;
+        copyGroups[j] = group;
+        copyGroups = groupRows();
         renderGroupUI();
         flashGroupRow(gid);
     }
@@ -5226,15 +5293,20 @@ HTML_TEMPLATE = """
         return bytes;
     }
 
-    // Top-level folders are the segments the worker plans in order, so only they
-    // get the pair of arrows on their band.
+    // Every folder gets the pair of arrows, not only the top level: nesting is
+    // allowed now, so a folder is ordered among its own siblings.
     function groupOrderPositions() {
-        let roots = groupRows().filter(function(group) {
-            return groupPathParts(group.name).length === 1;
+        let byParent = {};
+        groupRows().forEach(function(group) {
+            let key = groupParentKey(group.name);
+            (byParent[key] || (byParent[key] = [])).push(group);
         });
         let positions = {};
-        roots.forEach(function(group, index) {
-            positions[group.id] = {index: index, count: roots.length};
+        Object.keys(byParent).forEach(function(key) {
+            let list = byParent[key];
+            list.forEach(function(group, index) {
+                positions[group.id] = {index: index, count: list.length};
+            });
         });
         return positions;
     }
@@ -5291,11 +5363,13 @@ HTML_TEMPLATE = """
     // `textContent` for the name: a folder called `"<b>` must stay a name.
     function queueBand(group, orderPos) {
         let band = queueEl('div', 'queue-band');
+        let depth = Math.min(groupPathParts(group.name).length, 3);
+        band.classList.add('queue-depth-' + depth);
         band.setAttribute('data-gid', group.id);
         band.setAttribute('data-drop', '1');
         band.setAttribute('draggable', 'true');
         band.setAttribute('data-key', groupPathKey(group.name));
-        band.title = group.name + ' — اسحبه على مجلد آخر لدمج عناصره فيه';
+        band.title = group.name + ' — اسحبه على مجلد آخر ليصبح داخله، أو على مساحة فارغة ليخرج إلى جذر الوجهة';
 
         if (orderPos && orderPos.count > 1) {
             let ctl = queueEl('div', 'order-ctl');
@@ -5494,11 +5568,9 @@ HTML_TEMPLATE = """
         return parentName ? parentName + '/' + leaf : leaf;
     }
 
-    // Creating a folder is one tap, and it already knows what it is for: the new
-    // folder takes the rows ticked in the bulk bar, or — when nothing is ticked —
-    // every selected item that is not in a folder yet. The common intent
-    // ("I selected these, put them in one folder") therefore needs no second
-    // assignment step. A legacy nested name is never created any more.
+    // Creating a folder is one tap and starts empty. Only the rows ticked in the
+    // bulk bar are assigned to it; the rest stay where they are, so nothing is
+    // moved into a folder the user did not put it in.
     function startNewGroup() {
         let name = uniqueGroupName('مجلد', '');
         let g = {id: nextGroupId++, name: name, paths: []};
@@ -5506,13 +5578,10 @@ HTML_TEMPLATE = """
         let ticked = Array.from(bulkSelectedPaths).filter(function(p) {
             return selectedPaths.has(p);
         });
-        let targets = ticked.length ? ticked : Array.from(selectedPaths.keys()).filter(function(p) {
-            return !groupNameForPath(p);
-        });
         let moved = 0;
-        if (targets.length) {
+        if (ticked.length) {
             let result = window.SDMP3GroupOps.assignPaths(
-                copyGroups, targets, g.id, Array.from(selectedPaths.keys()));
+                copyGroups, ticked, g.id, Array.from(selectedPaths.keys()));
             if (!result.error) { copyGroups = result.groups; moved = result.moved || 0; }
         }
         bulkSelectedPaths.clear();
@@ -5521,7 +5590,7 @@ HTML_TEMPLATE = """
         renderGroupUI();
         setGroupStatus(moved
             ? 'اكتب اسماً ثم Enter — سيدخل المجلد ' + moved + ' عنصر.'
-            : 'اكتب اسماً ثم Enter، ثم أسنِد العناصر إليه من الشريط الجماعي.');
+            : 'اكتب اسماً ثم Enter، ثم اسحب العناصر إليه.');
     }
 
     function deleteGroup(gid) {
@@ -5571,32 +5640,66 @@ HTML_TEMPLATE = """
         movePathsToGroup([path], gid);
     }
 
-    // Dropping one copy folder on another merges their contents *in the plan*:
-    // its items move to the end of the target's list and the empty folder goes
-    // away. No source file is renamed, moved or deleted — this window is a
-    // staging area, and the card is only written on «بدء النسخ».
-    function mergeGroups(sourceGid, targetGid) {
+    // Dropping one copy folder on another makes it a **nested folder** in the
+    // plan: "B" becomes "A/B" and keeps its items. `SDMP3GroupOps.moveGroup`
+    // owns the rules (self/subtree, casefold duplicates, depth ≤ 3, FAT names),
+    // so the page never re-implements them. Nothing on the source is touched.
+    function nestGroups(sourceGid, targetGid) {
         if (!sourceGid || !targetGid || Number(sourceGid) === Number(targetGid)) return false;
         let source = findGroup(Number(sourceGid));
         let target = findGroup(Number(targetGid));
         if (!source || !target) return false;
+        let sourceName = groupDisplayName(source);
+        let targetName = groupDisplayName(target);
         let snapshot = copyGroups.map(function(group) {
             return {id: group.id, name: group.name, paths: group.paths.slice()};
         });
-        target.paths = target.paths.slice();
-        source.paths.forEach(function(path) {
-            if (target.paths.indexOf(path) === -1) target.paths.push(path);
-        });
-        copyGroups = copyGroups.filter(function(group) { return group.id !== source.id; });
-        if (groupRename && groupRename.gid === source.id) groupRename = null;
+        let result = window.SDMP3GroupOps.moveGroup(copyGroups, source.id, target.id);
+        if (result.error) { setGroupStatus(result.error, 'warning'); return false; }
+        if (!result.moved) {
+            setGroupStatus('«' + sourceName + '» داخل هذا المجلد بالفعل.');
+            return false;
+        }
+        copyGroups = result.groups;
+        copyGroups = groupRows();
+        if (groupRename) groupRename = null;
         renderGroupUI();
-        showQueueUndo('دُمجت عناصر «' + groupDisplayName(source) + '» في «' +
-            groupDisplayName(target) + '».', function() {
+        showQueueUndo('نُقل «' + sourceName + '» داخل «' + targetName + '».', function() {
             copyGroups = snapshot;
             renderGroupUI();
         });
-        setGroupStatus('دُمجت العناصر في «' + groupDisplayName(target) +
+        setGroupStatus('«' + sourceName + '» صار داخل «' + targetName +
             '» — المصدر لم يُلمس، والتغيير على خطة النسخ فقط.');
+        return true;
+    }
+
+    // Dropping a folder on the empty surface (or on «بدون مجلد») moves it back
+    // to the destination root: "A/B" becomes "B" again, subtree included.
+    function unnestGroup(gid) {
+        let source = findGroup(Number(gid));
+        if (!source) return false;
+        if (groupPathParts(source.name).length <= 1) {
+            setGroupStatus('«' + groupDisplayName(source) + '» في جذر الوجهة بالفعل.');
+            return false;
+        }
+        let sourceName = groupDisplayName(source);
+        let snapshot = copyGroups.map(function(group) {
+            return {id: group.id, name: group.name, paths: group.paths.slice()};
+        });
+        let result = window.SDMP3GroupOps.moveGroup(copyGroups, source.id, null);
+        if (result.error) { setGroupStatus(result.error, 'warning'); return false; }
+        if (!result.moved) return false;
+        copyGroups = result.groups;
+        copyGroups = groupRows();
+        if (groupRename) groupRename = null;
+        renderGroupUI();
+        showQueueUndo('أُخرج «' + sourceName + '» إلى جذر الوجهة.', function() {
+            copyGroups = snapshot;
+            renderGroupUI();
+        });
+        let moved = findGroup(Number(gid));
+        setGroupStatus('«' + (moved ? groupDisplayName(moved) : sourceName) +
+            '» يُنسخ الآن في جذر الوجهة.');
         return true;
     }
 
@@ -5604,23 +5707,39 @@ HTML_TEMPLATE = """
     function clearGroupDropTargets() {
         let targets = document.querySelectorAll('#selectedList .is-drop');
         for (let i = 0; i < targets.length; i++) targets[i].classList.remove('is-drop');
+        let list = document.getElementById('selectedList');
+        if (list) list.classList.remove('is-drop-root');
     }
 
-    function dropTargetFor(node) {
+    function pointInside(element, x, y) {
+        if (!element || typeof x !== 'number' || typeof y !== 'number') return false;
+        let rect = element.getBoundingClientRect();
+        return rect && x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
+    }
+
+    function dropTargetFor(node, point) {
         if (!node || !node.closest) return null;
         let band = node.closest('.queue-band[data-drop], .queue-empty[data-drop]');
         if (band) {
             return {element: band, gid: Number(band.getAttribute('data-gid')) || 0, loose: false};
         }
         let loose = node.closest('.queue-loose-head[data-drop]');
-        if (loose) return {element: loose, gid: 0, loose: true};
+        if (loose) return {element: loose, gid: 0, loose: true, root: true};
+        // No row under the finger: the list's own surface — the margins on both
+        // sides and the space under the last row — means the destination root.
+        let list = document.getElementById('selectedList');
+        if (list && point && pointInside(list, point.x, point.y)) {
+            return {element: list, gid: 0, loose: true, root: true};
+        }
         return null;
     }
 
     function highlightDropTarget(target) {
         let nodes = document.querySelectorAll('#selectedList .is-drop');
         for (let i = 0; i < nodes.length; i++) nodes[i].classList.remove('is-drop');
-        if (target && target.element) target.element.classList.add('is-drop');
+        let list = document.getElementById('selectedList');
+        if (list) list.classList.toggle('is-drop-root', !!(target && target.root));
+        if (target && target.element && !target.root) target.element.classList.add('is-drop');
     }
 
     // The one place a drop is interpreted, shared by HTML5 drag (mouse) and the
@@ -5628,12 +5747,13 @@ HTML_TEMPLATE = """
     function applyQueueDrop(target, payload) {
         if (!target || !payload) return false;
         if (payload.kind === 'group') {
-            if (target.loose) {
-                setGroupStatus('أفلت المجلد على مجلد آخر لدمج عناصره فيه، أو أخرج عناصره من الشريط الجماعي.');
-                return false;
-            }
-            return mergeGroups(payload.value, target.gid);
+            // A folder dropped on the list's surface (or on «بدون مجلد») leaves
+            // its parent folder; a folder dropped on a folder becomes its child.
+            if (target.root || target.loose) return unnestGroup(payload.value);
+            return nestGroups(payload.value, target.gid);
         }
+        // A row dropped on the surface (or on «بدون مجلد») is unassigned.
+        if (target.root || target.loose) return movePathsToGroup([payload.value], 0);
         return movePathsToGroup([payload.value], target.gid);
     }
 
@@ -5978,7 +6098,7 @@ HTML_TEMPLATE = """
             clearGroupDropTargets();
         });
         selectedListEl.addEventListener('dragover', function(e) {
-            let target = dropTargetFor(e.target);
+            let target = dropTargetFor(e.target, {x: e.clientX, y: e.clientY});
             if (!target) return;
             e.preventDefault();
             if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
@@ -5989,7 +6109,7 @@ HTML_TEMPLATE = """
             if (target && target.element) target.element.classList.remove('is-drop');
         });
         selectedListEl.addEventListener('drop', function(e) {
-            let target = dropTargetFor(e.target);
+            let target = dropTargetFor(e.target, {x: e.clientX, y: e.clientY});
             if (!target) return;
             e.preventDefault();
             let groupId = e.dataTransfer ? e.dataTransfer.getData('text/x-sdmp3-group') : '';
@@ -6022,7 +6142,7 @@ HTML_TEMPLATE = """
             queueTouchDrag.ghost.style.left = x + 'px';
             queueTouchDrag.ghost.style.top = y + 'px';
             let node = document.elementFromPoint ? document.elementFromPoint(x, y) : null;
-            highlightDropTarget(dropTargetFor(node));
+            highlightDropTarget(dropTargetFor(node, {x: x, y: y}));
         }
 
         function startQueueTouchDrag() {
@@ -6084,7 +6204,7 @@ HTML_TEMPLATE = """
             if (!queueTouchDrag) return;
             let payload = queueTouchDrag.payload;
             let node = document.elementFromPoint ? document.elementFromPoint(e.clientX, e.clientY) : null;
-            let target = dropTargetFor(node);
+            let target = dropTargetFor(node, {x: e.clientX, y: e.clientY});
             removeDragGhost();
             applyQueueDrop(target, payload);
         });
@@ -7937,7 +8057,6 @@ HTML_TEMPLATE = """
         modal.style.display = 'flex';
 
         if (selectedPaths.size === 0) {
-            document.getElementById('selectedList').innerHTML = '<div style="text-align:center; padding:40px; color:var(--text-muted);">لا يوجد عناصر محددة</div>';
             document.getElementById('totalSizeSelected').innerHTML = 'لا توجد ملفات محددة';
             renderGroupUI();
             return;
@@ -8205,13 +8324,10 @@ HTML_TEMPLATE = """
         let pathsArray = Array.from(selectedPaths.keys());
         let keepScroll = list.scrollTop;
         list.innerHTML = '';
-        if (!pathsArray.length) {
-            bulkSelectedPaths.clear();
-            list.innerHTML = '<div style="text-align:center; padding:40px; color:var(--text-muted);">لا يوجد عناصر محددة</div>';
-            return;
-        }
+        if (!pathsArray.length) bulkSelectedPaths.clear();
 
-        // ---- bulk bar: the same batch controls as before -------------------
+        // ---- bulk bar: the batch controls for the rows that exist ----------
+        if (pathsArray.length) {
         let bulkBar = document.createElement('div');
         bulkBar.className = 'bulk-assign-bar';
         let allLabel = document.createElement('label');
@@ -8230,14 +8346,18 @@ HTML_TEMPLATE = """
         allLabel.appendChild(count);
         let assignButton = document.createElement('button');
         assignButton.type = 'button';
-        assignButton.className = 'btn btn-primary btn-sm';
+        assignButton.className = 'bulk-icon is-accent';
         assignButton.setAttribute('data-bulk-act', 'assign');
-        assignButton.textContent = 'إسناد لمجلد';
+        assignButton.setAttribute('aria-label', 'إسناد المحدد إلى مجلد نسخ');
+        assignButton.title = 'إسناد المحدد إلى مجلد نسخ';
+        assignButton.innerHTML = spriteIcon('ico-folder-in');
         let clearButton = document.createElement('button');
         clearButton.type = 'button';
-        clearButton.className = 'btn btn-outline btn-sm';
+        clearButton.className = 'bulk-icon is-sand';
         clearButton.setAttribute('data-bulk-act', 'clear');
-        clearButton.textContent = 'إخراج من المجلد';
+        clearButton.setAttribute('aria-label', 'إخراج المحدد من مجلده إلى جذر الوجهة');
+        clearButton.title = 'إخراج المحدد من مجلده إلى جذر الوجهة';
+        clearButton.innerHTML = spriteIcon('ico-folder-out');
         let removeButton = document.createElement('button');
         removeButton.type = 'button';
         removeButton.className = 'bulk-remove';
@@ -8250,16 +8370,9 @@ HTML_TEMPLATE = """
         bulkBar.appendChild(clearButton);
         bulkBar.appendChild(removeButton);
         list.appendChild(bulkBar);
-
-        // ---- the queue itself: folders first, then what has no folder -------
-        let rootTotal = pathsArray.filter(function(p) {
-            return selectedPaths.get(p) || isZipRoot(p);
-        }).length;
-        if (rootTotal > 1) {
-            list.appendChild(queueEl('div', 'inline-note order-hint',
-                'القائمة هي ترتيب النسخ: كل مجلد نسخ بترتيبه، ثم غير المسنَد. سهمَا العنصر يحرّكانه داخل مجلده فقط.'));
         }
 
+        // ---- the queue itself: folders first, then what has no folder -------
         let orderPositions = groupOrderPositions();
         queueBlocks().forEach(function(block) {
             if (!block.group) {
@@ -8279,7 +8392,8 @@ HTML_TEMPLATE = """
                 list.appendChild(queueEmptyHint(block.group));
                 return;
             }
-            let wrap = queueEl('div', 'queue-members');
+            let depth = Math.min(groupPathParts(block.group.name).length, 3);
+            let wrap = queueEl('div', 'queue-members queue-depth-' + depth);
             let roots = blockRootPositions(block.paths);
             block.paths.forEach(function(path) {
                 wrap.appendChild(queueRow(path, {member: true, roots: roots}));
@@ -8289,6 +8403,13 @@ HTML_TEMPLATE = """
             });
             list.appendChild(wrap);
         });
+
+        // A folder can exist with nothing assigned to it, so the empty selection
+        // is a note at the end of the queue instead of a replacement for it.
+        if (!pathsArray.length) {
+            list.appendChild(queueEl('div', 'queue-empty-selection',
+                'لا توجد عناصر محددة — اختر ملفات أو مجلدات من المتصفح، أو اسحب عناصر إلى أحد المجلدات.'));
+        }
 
         if (excludedPaths.size > 0) {
             let head = document.createElement('div');
@@ -8583,13 +8704,18 @@ HTML_TEMPLATE = """
     }
 
     function updateSavedOperationControls() {
-        let saveButton = document.getElementById('saveOperationBtn');
-        let updateButton = document.getElementById('updateSavedOperationBtn');
         let activeLabel = document.getElementById('savedOperationActiveLabel');
+        let saveButton = document.getElementById('savedOperationsSaveBtn');
+        let updateButton = document.getElementById('savedOperationsUpdateBtn');
+        let nameInput = document.getElementById('savedOperationNameInput');
         if (saveButton) saveButton.disabled = selectedPaths.size === 0;
         if (updateButton) {
             updateButton.style.display = activeSavedOperationId && selectedPaths.size ? '' : 'none';
             updateButton.disabled = selectedPaths.size === 0;
+            updateButton.textContent = 'تحديث «' + (activeSavedOperationName || 'العملية') + '»';
+        }
+        if (nameInput && activeSavedOperationId && !nameInput.value.trim()) {
+            nameInput.value = activeSavedOperationName || '';
         }
         if (activeLabel) {
             activeLabel.textContent = activeSavedOperationId
@@ -8653,9 +8779,50 @@ HTML_TEMPLATE = """
     }
 
     function openSavedOperationsModal() {
+        let nameInput = document.getElementById('savedOperationNameInput');
+        if (nameInput && !nameInput.value.trim()) {
+            nameInput.value = activeSavedOperationId ? (activeSavedOperationName || '') : '';
+        }
+        updateSavedOperationControls();
         document.getElementById('savedOperationsModal').style.display = 'flex';
         setSavedOperationsStatus('جارٍ تحميل قائمة العمليات المحفوظة...', 'is-loading');
         loadSavedOperationsList();
+    }
+
+    // Saving happens in the modal's own card: the name is typed there and the
+    // current selection travels as it is. No second dialog for the normal path.
+    async function saveOperationFromCard() {
+        let input = document.getElementById('savedOperationNameInput');
+        let saveButton = document.getElementById('savedOperationsSaveBtn');
+        let name = (input && input.value || '').trim();
+        if (!name) {
+            setSavedOperationsStatus('اكتب اسماً للعملية أولاً.', 'err');
+            if (input) input.focus();
+            return;
+        }
+        if (!selectedPaths.size) {
+            setSavedOperationsStatus('لا توجد عناصر محددة لحفظها.', 'err');
+            return;
+        }
+        if (saveButton) saveButton.disabled = true;
+        setSavedOperationsStatus('جارٍ حفظ العملية...', 'is-loading');
+        try {
+            let data = await savedOperationsRequest('/api/saved_operations', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify(currentSavedOperationPayload(name))
+            });
+            activeSavedOperationId = data.operation.id;
+            activeSavedOperationName = data.operation.name;
+            setGroupStatus('حُفظت العملية «' + activeSavedOperationName + '». اختر الوجهة يدوياً عند النسخ.');
+            updateSavedOperationControls();
+            await loadSavedOperationsList();
+            setSavedOperationsStatus('حُفظت العملية «' + activeSavedOperationName + '».', 'ok');
+        } catch (error) {
+            setSavedOperationsStatus(error.message || 'تعذر حفظ العملية', 'err');
+        } finally {
+            if (saveButton) saveButton.disabled = selectedPaths.size === 0;
+        }
     }
 
     function closeSavedOperationsModal(event) {
@@ -8674,7 +8841,7 @@ HTML_TEMPLATE = """
             if (!operations.length) {
                 let empty = document.createElement('div');
                 empty.className = 'settings-note';
-                empty.textContent = 'لا توجد عمليات محفوظة بعد. افتح نافذة الملفات المحددة واضغط «حفظ».';
+                empty.textContent = 'لا توجد عمليات محفوظة بعد — اكتب اسماً أعلاه واضغط «حفظ التحديد الحالي».';
                 list.appendChild(empty);
                 setSavedOperationsStatus('', '');
                 return;
@@ -8689,10 +8856,17 @@ HTML_TEMPLATE = """
                 name.className = 'saved-operation-row-name';
                 name.textContent = operation.name;
                 let details = document.createElement('div');
-                details.className = 'saved-operation-row-detail';
-                details.textContent = (operation.item_count || 0) + ' عنصر · ' +
-                    (operation.group_count || 0) + ' مجلد تنظيم · ' +
-                    (operation.excluded_count || 0) + ' مستثنى';
+                details.className = 'saved-operation-row-chips';
+                [
+                    (operation.item_count || 0) + ' عنصر',
+                    (operation.group_count || 0) + ' مجلد',
+                    (operation.excluded_count || 0) + ' مستثنى'
+                ].forEach(function(label) {
+                    let chip = document.createElement('span');
+                    chip.className = 'saved-op-chip';
+                    chip.textContent = label;
+                    details.appendChild(chip);
+                });
                 main.appendChild(name);
                 main.appendChild(details);
                 let actions = document.createElement('div');
@@ -8794,8 +8968,9 @@ HTML_TEMPLATE = """
 
     async function updateActiveSavedOperation() {
         if (!activeSavedOperationId || !selectedPaths.size) return;
-        let button = document.getElementById('updateSavedOperationBtn');
-        button.disabled = true;
+        let button = document.getElementById('savedOperationsUpdateBtn');
+        if (button) button.disabled = true;
+        setSavedOperationsStatus('جارٍ تحديث العملية المحفوظة...', 'is-loading');
         try {
             let payload = currentSavedOperationPayload(activeSavedOperationName);
             let data = await savedOperationsRequest(
@@ -8806,10 +8981,12 @@ HTML_TEMPLATE = """
             activeSavedOperationName = data.operation.name;
             setGroupStatus('تم تحديث العملية «' + activeSavedOperationName + '».');
             updateSavedOperationControls();
+            await loadSavedOperationsList();
+            setSavedOperationsStatus('تم تحديث العملية «' + activeSavedOperationName + '».', 'ok');
         } catch (error) {
-            setGroupStatus(error.message || 'تعذر تحديث العملية المحفوظة');
+            setSavedOperationsStatus(error.message || 'تعذر تحديث العملية المحفوظة', 'err');
         } finally {
-            button.disabled = false;
+            if (button) button.disabled = false;
         }
     }
 
@@ -9078,8 +9255,10 @@ HTML_TEMPLATE = """
         // The list order is the copy order. A copy folder is a segment the
         // worker plans on its own, so its member order is exactly the order
         // shown under its band: the arrows edit that array, and it is sent as
-        // stored. Ungrouped roots keep the Map order.
-        let usedGroups = copyGroups.filter(function(g) {
+        // stored. The folders themselves travel in the same pre-order the list
+        // shows (parent before its nested children). Ungrouped roots keep the
+        // Map order.
+        let usedGroups = groupRows().filter(function(g) {
             return g.paths.some(function(p) { return selectedPaths.has(p); });
         });
 

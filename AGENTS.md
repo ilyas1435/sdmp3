@@ -460,51 +460,75 @@ three `<section class="section">` blocks separated by a hairline (`.section + .s
 `#selectedModal` is one list, not a list plus a folder panel. A copy folder is a
 coloured **band row** with its members indented under it; everything unassigned
 follows under the neutral «بدون مجلد» header. A group is still
-`{id, name, paths}` and a path lives in exactly one group. A legacy saved name
-may contain `/` and is shown as a breadcrumb, but the UI never creates nesting.
+`{id, name, paths}` and a path lives in exactly one group. A name may now really
+be nested (`A/B`, depth ≤ 3) and is shown as a breadcrumb.
 
 - **The block order is the copy order.** `queueBlocks()` returns
-  `[{group, paths}]` in `copyGroups` array order, then
-  `{group: null, paths}` for the ungrouped roots. `renderSelectedRows()` renders
-  those blocks; it never derives a second order. A path already placed in a
-  folder is never rendered again below — the same item cannot look copyable
-  twice.
+  `[{group, paths}]` in `groupRows()` order, then `{group: null, paths}` for the
+  ungrouped roots. `renderSelectedRows()` renders those blocks; it never derives
+  a second order. A path already placed in a folder is never rendered again
+  below — the same item cannot look copyable twice.
 - **The band** (`.queue-band`) is the only accented row in the window:
   `--accent-soft` fill, `--accent-line` border and a 3px `--accent` stripe. It
-  carries the stacked order pair (top-level folders only, moved with
-  `moveGroupInOrder(gid, ±1)`), a folder icon, the name, `queue-band-count` and
-  `queue-band-size` (bytes summed from `selectedSizes`, no extra request), then
-  rename/delete (`[data-act]`). `.selected-list` itself is a slightly darker
-  workspace (`--surface-field` + `--field-line` + radius), so the window reads
-  as layers instead of one flat grey field.
+  carries the stacked order pair, a folder icon, the name, `queue-band-count`
+  and `queue-band-size` (bytes summed from `selectedSizes`, no extra request),
+  then rename/delete (`[data-act]`). `.selected-list` itself is a slightly
+  darker workspace (`--surface-field` + `--field-line` + radius), so the window
+  reads as layers instead of one flat grey field. A nested band carries
+  `.queue-depth-2` / `-3` (and its `.queue-members` the same), which is the only
+  thing that changes: the DOM stays one flat list. There is **no** written
+  explanation above the queue — `.order-hint` was removed.
+- **Every folder is orderable, at any depth.** `groupOrderPositions()` groups
+  bands by `groupParentKey(name)`; `moveGroupInOrder(gid, ±1)` swaps a folder
+  with its nearest **sibling** and then sets `copyGroups = groupRows()`, which
+  re-emits pre-order (parent, its children, then the next sibling) so each
+  folder keeps its own subtree and array order == screen order. `startTransfer()`
+  walks `groupRows()` too, so `A` is planned before `A/B`.
 - **Members** keep the browser-like `.selected-row` shape but sit in
   `.queue-members`: indented behind a 2px `--accent-line` rail. The container
   already says where they go, so a member row has **no** folder chip; an
   ungrouped row keeps the dashed icon-only chip as its assignment shortcut.
-- **Arrows are block-scoped.** `moveRootInOrder(path, ±1)` looks the row up with
-  `blockOfPath`: a grouped root is moved inside its folder's `paths` array, an
-  ungrouped root inside the queue `Map`. A tap can therefore never assign an item
-  to a folder; a file keeps its slot while roots swap around it. `startTransfer()`
-  sends each `g.paths` **as stored** (no re-sorting) — see «Copy order».
+- **Row arrows are block-scoped.** `moveRootInOrder(path, ±1)` looks the row up
+  with `blockOfPath`: a grouped root is moved inside its folder's `paths` array,
+  an ungrouped root inside the queue `Map`. A tap can therefore never assign an
+  item to a folder; a file keeps its slot while roots swap around it.
+  `startTransfer()` sends each `g.paths` **as stored** (no re-sorting) — see
+  «Copy order».
+- **The three tools are one row** (`.selected-tools`): «العمليات المحفوظة»
+  (`#savedOperationsBtn`, `ico-bookmark` + word, accent-tinted), a new folder
+  (`ico-folder-plus`, icon-only, neutral with an accent icon) and «تنظيم ذكي»
+  (`ico-spark`, icon-only, sand). Titles + `aria-label` carry the words.
+- **Saving lives in the saved-operations modal** (`.saved-save-card`): a name
+  input + «حفظ التحديد الحالي» (`saveOperationFromCard()`), plus the update
+  button (`#savedOperationsUpdateBtn`) for the active operation. The window
+  header no longer has «حفظ / المحفوظة / تحديث»; the old name dialog remains
+  only for renaming a saved operation.
+- **Creating starts empty.** `startNewGroup()` adds `مجلد N` and assigns **only**
+  the rows ticked in the bulk bar; with nothing ticked it stays empty and waits
+  for a drag. It opens the inline rename. (The old fallback assigned every
+  ungrouped item — that force-assignment is gone.)
+- **An empty folder is still shown.** `renderSelectedRows()` no longer returns
+  early on an empty selection: the bands and their `.queue-empty` hints render,
+  the bulk bar is omitted, and a `.queue-empty-selection` note sits at the end.
 - **Renaming happens in the band** (`startRenameGroup` → `.queue-rename` input):
   Enter saves, Esc cancels, ✓/✕ do the same. `groupRenameError` validates the
-  segment, the whole path length and casefold duplicates; Save is disabled while
-  there is an error. A rename whose folder disappears (delete, merge) is dropped.
-- **Creating is one click and already knows its contents.** «مجلد جديد»
-  (`startNewGroup`, next to «تنظيم ذكي» in `.selected-tools`) adds `مجلد N` and
-  immediately fills it with the rows ticked in the bulk bar, or — when nothing is
-  ticked — with every selected item not in a folder yet
-  (`window.SDMP3GroupOps.assignPaths`), then opens the rename.
-- **Delete** (`deleteGroup`) removes the folder; its files stay selected and
-  become ungrouped again.
-- **Dropping a folder on a folder merges in the plan only.** `mergeGroups()`
-  appends the source's paths to the target, drops the emptied folder and offers
-  an 8-second undo through `showQueueUndo()` (the same line that restores a bulk
-  removal). `applyQueueDrop()` is the single interpreter for both drag paths, so
-  mouse and finger can never diverge. Dropping a folder on «بدون مجلد» is
-  refused; dropping a *row* there unassigns it. **Nothing on the source is ever
-  renamed, moved or deleted from this window** — it is a staging area, and the
-  card is only written on «بدء النسخ».
+  segment, the whole path length, casefold duplicates and the resulting depth;
+  Save is disabled while there is an error. Renaming a parent renames every
+  descendant, and a rename whose folder disappears is dropped.
+- **Delete** (`deleteGroup`) removes the folder and its nested children; its
+  files stay selected and become ungrouped again.
+- **Drop a folder on a folder = nesting in the plan only.** `nestGroups()` calls
+  `window.SDMP3GroupOps.moveGroup(groups, sourceId, targetId)`, which owns every
+  rule (self/subtree, casefold duplicates, `GROUP_MAX_DEPTH` = 3, FAT names and
+  length) and renames the whole subtree. Nothing is merged; the target keeps its
+  own items. An 8-second undo through `showQueueUndo()` restores the snapshot.
+- **Drop on empty space = the destination root.** `dropTargetFor(node, point)`
+  falls back to `{root: true}` when the pointer is inside `#selectedList`'s own
+  rect but on no band/row — the side margins and the space under the last row
+  count. `unnestGroup()` moves a folder back to the root (`SDMP3GroupOps.
+  moveGroup(groups, id, null)`), and a row dropped there is unassigned. A
+  casefold collision at the root is refused with a status line, never renamed
+  silently. `.selected-list.is-drop-root` highlights the surface while dragging.
 - **Two drag paths.** HTML5 drag & drop (`dragstart`/`dragover`/`drop`, payload
   `text/x-sdmp3-group` / `text/x-sdmp3-path`) for a mouse; on touch, HTML5 drag
   never fires, so a **260 ms long-press** lifts the row/band into a floating
@@ -512,9 +536,12 @@ may contain `/` and is shown as a breadcrumb, but the UI never creates nesting.
   `elementFromPoint`, and `pointerup` calls the same `applyQueueDrop()`. Moving
   more than 8px before the timer fires cancels the press, so scrolling still
   wins. The row is checked before its band, so a member is dragged as itself.
-- **Nesting is gone from the UI** (`data-act="child"` / `"move"`,
-  `#groupParentModal`, `openGroupParentPicker`, `moveGroupToParent` were deleted).
-  `ensureGroupParents` survives only to keep a legacy saved name readable.
+  **Nothing on the source is ever renamed, moved or deleted from this window** —
+  it is a staging area, and the card is only written on «بدء النسخ».
+- **Bulk actions are icon-only.** `.bulk-icon.is-accent` (`ico-folder-in`) assigns
+  the ticked rows to a folder and `.bulk-icon.is-sand` (`ico-folder-out`) takes
+  them out; `تحديد الكل` + the count and the red `ico-remove` stay. Every button
+  keeps an `aria-label`/`title`.
 - One **delegated** listener on `#selectedList` handles bulk actions, band
   actions, chips, both drag paths and the bulk checkboxes; no group name or path
   is ever interpolated into an inline `onclick`.
@@ -599,12 +626,13 @@ a touch screen, and the phone is the target device.
   only an ungrouped row carries the dashed chip. On a phone the gaps, the size
   column and the chip tighten rather than dropping information.
 - **Bulk removal + undo.** The sticky `.bulk-assign-bar` carries `تحديد الكل` +
-  count, «إسناد لمجلد», «إخراج من المجلد» and a `32px` icon-only
-  `.bulk-remove` (`ico-remove`, `data-bulk-act="remove"`, disabled at 0 ticked).
+  count, two 32px icon buttons (`ico-folder-in` accent for assign,
+  `ico-folder-out` sand for unassign) and a `32px` icon-only `.bulk-remove`
+  (`ico-remove`, `data-bulk-act="remove"`, disabled at 0 ticked).
   `removeBulkSelection(paths)` drops every ticked row in one tap through
   `dropFromSelection()` (one re-render, not N) and shows `#bulkUndo` above the
   list: «أُزيل N عناصر — تراجع» for 8 seconds. `showQueueUndo()` is one line for
-  both mistakes (a bulk removal and a folder merge), and
+  both mistakes (a bulk removal and a folder nesting/un-nesting), and
   `restoreBulkRemoval()` re-adds the paths **at their original Map positions**
   (this list is the queue, appending them would silently change the copy order)
   and restores their copy folder. The undo line, not a confirm dialog, is what
@@ -628,9 +656,6 @@ a touch screen, and the phone is the target device.
   مجلد» on every row were removed. «إزالة» is the small `.selected-remove` glyph
   (`ico-remove`, a circled minus from the sprite) instead of a labelled
   `btn-outline`, with the same `unselectFromModal(path)` action.
-- A one-line `.order-hint` appears when there are ≥ 2 roots:
-  «ترتيب المجلدات والأرشيفات (zip) هو ترتيب النسخ — استخدم سهمَي الترتيب لتحريك
-  عنصر.»
 - `scheduleUiSave()` persists the Map order in `sdmp3_ui_state_v1` (the saved
   `paths` array is written in Map order), and `restoreUiState()` restores it —
   so a refresh keeps the queue, with no extra key.
@@ -638,8 +663,9 @@ a touch screen, and the phone is the target device.
   each `g.paths` **in the order stored** (filtered to what is still selected),
   because that is the order the band shows; there is no `inCopyOrder()`
   re-sorting any more. The folders themselves are ordered with the same stacked
-  pair on their band (`moveGroupInOrder(gid, ±1)`) and are sent in `copyGroups`
-  order — see «العناصر المحددة».
+  pair on their band (`moveGroupInOrder(gid, ±1)`) and are sent in `groupRows()`
+  order (pre-order: a parent before its nested children) — see «العناصر
+  المحددة».
 - `resumeCopy()` re-sends `lastCopyRequest`, which already carries the ordered
   `paths`, so a resume reproduces the same sequence.
 
@@ -676,8 +702,8 @@ a touch screen, and the phone is the target device.
   lives between `.selected-head` and `#selectedList`, outside the list, so a
   re-render cannot destroy the undo it offers.
 - Group data lives only in JS: `copyGroups = [{id, name, paths}]`, one path per
-  group. A legacy `name` may still be a breadcrumb (`A/B`) and is shown as one,
-  but the UI never creates nesting. It is
+  group. A `name` may be nested (`A/B`, created by dropping one band on another)
+  and is shown as a breadcrumb. It is
   cleared when a copy finishes with `action === 'copy'` and when the selection
   becomes empty; cancelled/failed copies keep it for retry. It is mirrored to
   `sdmp3_ui_state_v1` (see «Remembered UI state») so a refresh keeps the cart.

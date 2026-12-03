@@ -135,9 +135,12 @@ class SavedOperationApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         page = response.get_data(as_text=True)
         for marker in (
-            'id="saveOperationBtn"',
+            'id="savedOperationsBtn"',
             'id="savedOperationsModal"',
-            'id="updateSavedOperationBtn"',
+            'id="savedOperationNameInput"',
+            'id="savedOperationsSaveBtn"',
+            'id="savedOperationsUpdateBtn"',
+            'saveOperationFromCard()',
             'applySavedOperation(operation, sizeData, unavailablePaths, sizeWarning)',
             'اختر الوجهة يدوياً عند النسخ',
             'id="groupStatusHint" class="check-hint" role="status"',

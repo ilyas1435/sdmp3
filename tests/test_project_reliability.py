@@ -1306,9 +1306,11 @@ class PageControlsTests(unittest.TestCase):
 
     def test_copy_folders_can_be_ordered_like_the_queue(self):
         # Group folders are copy segments too, planned in the order received, so
-        # the list they are shown in is their order.
+        # the list they are shown in is their order. Nesting is allowed now, so
+        # the arrows move a folder among its own siblings at any depth.
         self.assertIn('function moveGroupInOrder(gid, delta)', self.html)
-        self.assertIn('copyGroups = ordered;', self.html)
+        self.assertIn('function groupParentKey(name)', self.html)
+        self.assertIn('copyGroups = groupRows();', self.html)
         self.assertIn('moveGroupInOrder(group.id, -1)', self.html)
         self.assertIn("'queue-band'", self.html)
 
@@ -1316,7 +1318,7 @@ class PageControlsTests(unittest.TestCase):
         # A copy folder is a container row *inside* the queue, not a second
         # panel that eats a third of the window before the first file.
         self.assertIn("queueEl('div', 'queue-band')", self.html)
-        self.assertIn("queueEl('div', 'queue-members')", self.html)
+        self.assertIn("queueEl('div', 'queue-members queue-depth-' + depth)", self.html)
         self.assertIn('function queueBlocks()', self.html)
         self.assertIn('function groupSizeBytes(group)', self.html)
         self.assertIn('queue-band-count', self.html)
@@ -1326,14 +1328,60 @@ class PageControlsTests(unittest.TestCase):
         self.assertNotIn('data-act="move"', self.html)
         self.assertNotIn('groupParentModal', self.html)
 
-    def test_copy_folder_dropped_on_another_merges_in_the_plan_only(self):
-        # Dropping a folder on a folder merges its members into the target and
-        # removes the empty folder — in the copy plan, never on the source. The
-        # change stays reversible for 8 seconds.
-        self.assertIn('function mergeGroups(sourceGid, targetGid)', self.html)
+    def test_copy_folder_dropped_on_another_nests_in_the_plan_only(self):
+        # Dropping a folder on a folder makes it a nested folder ("A/B") in the
+        # copy plan — never on the source. Dropping it on the empty surface
+        # takes it back to the destination root. Both stay reversible.
+        self.assertIn('function nestGroups(sourceGid, targetGid)', self.html)
+        self.assertIn('function unnestGroup(gid)', self.html)
+        self.assertIn('window.SDMP3GroupOps.moveGroup(copyGroups, source.id, target.id)', self.html)
+        self.assertIn('window.SDMP3GroupOps.moveGroup(copyGroups, source.id, null)', self.html)
         self.assertIn('function applyQueueDrop(target, payload)', self.html)
         self.assertIn('copyGroups = snapshot;', self.html)
         self.assertIn('المصدر لم يُلمس، والتغيير على خطة النسخ فقط', self.html)
+        self.assertIn('root: true', self.html)
+
+    def test_an_empty_copy_folder_stays_visible(self):
+        # A folder exists before it has items; the window must not replace the
+        # queue with "no items selected" and lose it.
+        self.assertNotIn("list.innerHTML = '<div style=\"text-align:center; padding:40px;", self.html)
+        self.assertIn("queueEl('div', 'queue-empty-selection'", self.html)
+        self.assertIn('if (!pathsArray.length) bulkSelectedPaths.clear();', self.html)
+
+    def test_new_copy_folder_only_takes_the_ticked_rows(self):
+        # Creating a folder never force-assigns the whole ungrouped selection.
+        self.assertIn('let ticked = Array.from(bulkSelectedPaths).filter', self.html)
+        self.assertNotIn("let targets = ticked.length ? ticked : Array.from(selectedPaths.keys()).filter", self.html)
+        self.assertIn('ثم اسحب العناصر إليه', self.html)
+
+    def test_bulk_assign_and_unassign_are_icon_only(self):
+        # Two long labels were crowding the bulk bar; the icons carry the verbs.
+        self.assertIn("assignButton.className = 'bulk-icon is-accent';", self.html)
+        self.assertIn("clearButton.className = 'bulk-icon is-sand';", self.html)
+        self.assertIn("spriteIcon('ico-folder-in')", self.html)
+        self.assertIn("spriteIcon('ico-folder-out')", self.html)
+        self.assertNotIn("assignButton.textContent = 'إسناد لمجلد'", self.html)
+        self.assertNotIn("clearButton.textContent = 'إخراج من المجلد'", self.html)
+
+    def test_the_three_queue_tools_share_one_row(self):
+        # Saved operations, a new folder and smart organise are the same kind of
+        # action, so they sit together: one labelled button, two icon buttons.
+        tools = self.html.split('<div class="selected-tools">', 1)[1].split('</div>', 1)[0]
+        self.assertIn('id="savedOperationsBtn"', tools)
+        self.assertIn('href="#ico-folder-plus"', tools)
+        self.assertIn('href="#ico-spark"', tools)
+        self.assertIn('title="مجلد جديد فارغ"', tools)
+        self.assertIn('aria-label="تنظيم ذكي"', tools)
+
+    def test_the_worker_receives_folders_in_pre_order(self):
+        # The list shows a parent before its nested children; the request must
+        # keep that order so the queue on the card is the queue on screen.
+        self.assertIn('let usedGroups = groupRows().filter(function(g) {', self.html)
+
+    def test_the_queue_has_no_written_explanation(self):
+        # The list explains itself; the paragraph above it cost a row of space.
+        self.assertNotIn('order-hint', self.html)
+        self.assertNotIn('القائمة هي ترتيب النسخ', self.html)
 
     def test_touch_drag_is_a_long_press_not_an_html5_drag(self):
         # HTML5 drag & drop never fires on a touch screen, and the phone is the
