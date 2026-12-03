@@ -159,8 +159,16 @@ class SavedRestoreBrowserTests(unittest.TestCase):
                         )
                     self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                     loaded = json.loads(result.stdout.strip().splitlines()[-1])
-                    self.assertEqual(loaded[0]['groups'],
-                                     [{'name': 'Audio/Albums', 'paths': [good, folder]}])
+                    # An operation saved with only `groups` converts to the
+                    # same tree the page now edits, so a legacy operation opens
+                    # exactly as it did before.
+                    albums_tree = [{
+                        'kind': 'created', 'name': 'Audio', 'children': [{
+                            'kind': 'created', 'name': 'Albums', 'children': [
+                                {'kind': 'path', 'path': good, 'children': []},
+                                {'kind': 'path', 'path': folder, 'children': []},
+                            ]}]}]
+                    self.assertEqual(loaded[0]['tree'], albums_tree)
                     self.assertEqual(loaded[0]['excludes'], [skip])
                     tasks, count, _, _ = project.plan_transfer(
                         loaded[0]['paths'], os.path.join(temporary, 'destination'),
@@ -173,13 +181,15 @@ class SavedRestoreBrowserTests(unittest.TestCase):
                     self.assertEqual(inject_errors['sizes'], 1)
                     self.assertEqual(inject_errors['size_path'], 1)
                     self.assertIn('تعذر حساب الأحجام', loaded[2]['warning'])
-                    self.assertEqual(loaded[2]['groups'], loaded[0]['groups'])
+                    self.assertEqual(loaded[2]['tree'], loaded[0]['tree'])
                     self.assertEqual(loaded[2]['excludes'], loaded[0]['excludes'])
                     self.assertIn('قراءة بيانات العملية المحفوظة', loaded[3]['status'])
                     self.assertIn('/sdcard/Download/intro8.mp3', loaded[3]['status'])
                     self.assertEqual(loaded[4]['paths'], [good])
-                    self.assertEqual(loaded[4]['groups'],
-                                     [{'name': 'Keep', 'paths': [good]}])
+                    self.assertEqual(loaded[4]['tree'], [{
+                        'kind': 'created', 'name': 'Keep', 'children': [
+                            {'kind': 'path', 'path': good, 'children': []},
+                        ]}])
                     print('Full-page restore: partial selection, groups, exclusions, '
                           'empty selection, failed batch/item/size requests, '
                           'modal closure, and copy plan passed.')

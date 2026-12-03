@@ -38,8 +38,10 @@ from sdmp3_state import (state_file, load_settings, save_settings,
                          DEFAULT_INDEX_SETTINGS, SETTINGS_VERSION,
                          upsert_recent, prune_history_to_roots,
                          HISTORY_ITEM_LIMIT, HISTORY_QUERY_LIMIT)
-from sdmp3_groups import (prepare_copy_groups, group_segments, group_dir_chain,
-                          validate_group_path)
+from sdmp3_groups import (prepare_copy_groups, prepare_copy_segments,
+                          group_segments, group_dir_chain,
+                          validate_group_name, validate_group_path,
+                          validate_plan_path, PLAN_MAX_DEPTH)
 from sdmp3_fonts import (DEFAULT_FONT, DEFAULT_FONT_SIZE, FONT_SIZES,
                          font_face_css, font_ids, font_scale, font_size_ids,
                          font_stack, get_font, catalog as font_catalog)
@@ -1319,6 +1321,18 @@ def zip_folder_name(zip_path):
     return core or base
 
 
+def plan_entry_name(path):
+    """Name a selected root gets inside the destination folder.
+
+    A `.zip` is unpacked into a folder named after the archive, so both the
+    sibling-collision guard and the queue tree must use that name, not the
+    `pack.zip` file name.
+    """
+    if looks_like_zip(path) and os.path.isfile(path):
+        return zip_folder_name(path)
+    return os.path.basename(os.path.normpath(path))
+
+
 def zip_member_name(info):
     """Normalise a member name: archives built on Windows use backslashes."""
     name = info.filename.replace('\\', '/').lstrip('/')
@@ -2144,7 +2158,7 @@ def dest_inside_source(paths, dest):
 
 
 def copy_thread_task(paths, dest, excludes=None, groups=None, verify=True,
-                     verify_content=False, resume=False):
+                     verify_content=False, resume=False, segments=None):
     acquire_wakelock()
     verify_content = bool(verify_content)
     verify = bool(verify or verify_content)
@@ -2193,28 +2207,45 @@ def copy_thread_task(paths, dest, excludes=None, groups=None, verify=True,
             checked_groups.append((clean, list(gpaths)))
         groups = checked_groups
 
-        assigned_norm = {os.path.normpath(p) for _n, gpaths in groups for p in gpaths}
-        ungrouped = [p for p in paths if os.path.normpath(p) not in assigned_norm]
+        if segments is not None:
+            # The queue is one ordered destination tree. Each segment is
+            # (relative folder, roots inside it); a segment with no roots is a
+            # folder the user created, and it must still exist on the card.
+            checked_segments = []
+            for dest_rel, seg_paths in segments:
+                clean, seg_error = validate_plan_path(dest_rel)
+                if seg_error:
+                    raise RuntimeError(seg_error)
+                checked_segments.append((clean, list(seg_paths)))
+            segments = checked_segments
+            groups = []
+            ungrouped = []
+            archives = set(selected_archives(paths))
+            group_of = {os.path.normpath(p): rel
+                        for rel, seg_paths in segments for p in seg_paths}
+        else:
+            assigned_norm = {os.path.normpath(p) for _n, gpaths in groups for p in gpaths}
+            ungrouped = [p for p in paths if os.path.normpath(p) not in assigned_norm]
 
-        # A group's TOP-LEVEL folder equal to an ungrouped root's name would pull
-        # that root inside the group folder and mix two unrelated trees: the
-        # route refuses it, and so must the worker. An archive writes into a
-        # folder named after itself, so that folder name counts too.
-        archives = set(selected_archives(paths))
-        ungrouped_names = set()
-        for p in ungrouped:
-            ungrouped_names.add(os.path.basename(os.path.normpath(p)).casefold())
-            if p in archives:
-                ungrouped_names.add(zip_folder_name(p).casefold())
-        for name, _gpaths in groups:
-            top = group_segments(name)[0]
-            if top.casefold() in ungrouped_names:
-                raise RuntimeError('اسم المجلد «{}» يتعارض مع عنصر غير مجمَّع بنفس الاسم'.format(top))
+            # A group's TOP-LEVEL folder equal to an ungrouped root's name would
+            # pull that root inside the group folder and mix two unrelated trees:
+            # the route refuses it, and so must the worker. An archive writes
+            # into a folder named after itself, so that folder name counts too.
+            archives = set(selected_archives(paths))
+            ungrouped_names = set()
+            for p in ungrouped:
+                ungrouped_names.add(os.path.basename(os.path.normpath(p)).casefold())
+                if p in archives:
+                    ungrouped_names.add(zip_folder_name(p).casefold())
+            for name, _gpaths in groups:
+                top = group_segments(name)[0]
+                if top.casefold() in ungrouped_names:
+                    raise RuntimeError('اسم المجلد «{}» يتعارض مع عنصر غير مجمَّع بنفس الاسم'.format(top))
+            group_of = {os.path.normpath(p): name
+                        for name, gpaths in groups for p in gpaths}
 
         # Two archives with the same base name would unpack into one folder and
         # mix two trees. Refuse before writing anything.
-        group_of = {os.path.normpath(p): name
-                    for name, gpaths in groups for p in gpaths}
         archive_targets = {}
         for p in archives:
             owner = group_of.get(os.path.normpath(p), '')
@@ -2232,19 +2263,30 @@ def copy_thread_task(paths, dest, excludes=None, groups=None, verify=True,
         # be able to duplicate a tree into itself either. An archive is exempt
         # from the mirror check: its target is a folder named after it, never
         # the archive file itself.
-        for name, gpaths in groups:
-            target = os.path.join(dest, name)
-            if dest_inside_source(gpaths, target):
-                raise RuntimeError('لا يمكن النسخ إلى مجلد داخل المصدر: {}'.format(target))
-            plain = [p for p in gpaths if p not in archives]
-            if plain and copy_targets_source(plain, target):
-                raise RuntimeError('الوجهة هي مجلد المصدر نفسه — اختر مجلداً جديداً داخلها')
-        if ungrouped:
-            if dest_inside_source(ungrouped, dest):
-                raise RuntimeError('لا يمكن النسخ إلى مجلد داخل المصدر: {}'.format(dest))
-            plain_ungrouped = [p for p in ungrouped if p not in archives]
-            if plain_ungrouped and copy_targets_source(plain_ungrouped, dest):
-                raise RuntimeError('الوجهة هي مجلد المصدر نفسه — اختر مجلداً جديداً داخلها')
+        if segments is not None:
+            for rel, seg_paths in segments:
+                if not seg_paths:
+                    continue
+                target = group_dir_chain(dest, rel)[-1] if rel else dest
+                if dest_inside_source(seg_paths, target):
+                    raise RuntimeError('لا يمكن النسخ إلى مجلد داخل المصدر: {}'.format(target))
+                plain = [p for p in seg_paths if p not in archives]
+                if plain and copy_targets_source(plain, target):
+                    raise RuntimeError('الوجهة هي مجلد المصدر نفسه — اختر مجلداً جديداً داخلها')
+        else:
+            for name, gpaths in groups:
+                target = os.path.join(dest, name)
+                if dest_inside_source(gpaths, target):
+                    raise RuntimeError('لا يمكن النسخ إلى مجلد داخل المصدر: {}'.format(target))
+                plain = [p for p in gpaths if p not in archives]
+                if plain and copy_targets_source(plain, target):
+                    raise RuntimeError('الوجهة هي مجلد المصدر نفسه — اختر مجلداً جديداً داخلها')
+            if ungrouped:
+                if dest_inside_source(ungrouped, dest):
+                    raise RuntimeError('لا يمكن النسخ إلى مجلد داخل المصدر: {}'.format(dest))
+                plain_ungrouped = [p for p in ungrouped if p not in archives]
+                if plain_ungrouped and copy_targets_source(plain_ungrouped, dest):
+                    raise RuntimeError('الوجهة هي مجلد المصدر نفسه — اختر مجلداً جديداً داخلها')
 
         set_state(file='جاري فحص الملفات وترتيبها بتسلسل JOC...', phase='planning')
         touch_progress()
@@ -2274,31 +2316,57 @@ def copy_thread_task(paths, dest, excludes=None, groups=None, verify=True,
             if is_cancelled():
                 raise TransferCancelled()
 
-        # Each group folder chain is the first directory entry of its own
-        # segment (parents first), so every folder appears before the folders
-        # copied inside it. A nested group "A/B" therefore yields: dir A,
-        # dir A/B, then its files.
-        for name, gpaths in groups:
-            chain = group_dir_chain(dest, name)
-            if not chain:
-                continue
-            target = chain[-1]
-            before = len(tasks)
-            plan_segment(gpaths, target)
-            if len(tasks) > before:
-                for offset, dir_path in enumerate(chain):
-                    tasks.insert(before + offset, (dir_path, dir_path, 'dir'))
-                group_names.append(name)
+        if segments is not None:
+            # One flat queue in the exact order the tree shows: a created folder
+            # is a directory entry first, then the roots inside it, then the
+            # next segment. `emitted_dirs` stops a parent folder from being
+            # written twice when a later segment sits inside an already-copied
+            # tree. Still one file at a time, still the same JOC order.
+            emitted_dirs = set()
+            for rel, seg_paths in segments:
+                chain = group_dir_chain(dest, rel) if rel else []
+                for dir_path in chain:
+                    key = os.path.normpath(dir_path)
+                    if key in emitted_dirs:
+                        continue
+                    emitted_dirs.add(key)
+                    tasks.append((dir_path, dir_path, 'dir'))
+                if not seg_paths:
+                    continue
+                target = chain[-1] if chain else dest
+                before = len(tasks)
+                plan_segment(seg_paths, target)
+                for _src, _dst, _kind in tasks[before:]:
+                    if _kind in ('dir', 'zip'):
+                        emitted_dirs.add(os.path.normpath(_dst))
+                if rel:
+                    group_names.append(rel)
+        else:
+            # Each group folder chain is the first directory entry of its own
+            # segment (parents first), so every folder appears before the folders
+            # copied inside it. A nested group "A/B" therefore yields: dir A,
+            # dir A/B, then its files.
+            for name, gpaths in groups:
+                chain = group_dir_chain(dest, name)
+                if not chain:
+                    continue
+                target = chain[-1]
+                before = len(tasks)
+                plan_segment(gpaths, target)
+                if len(tasks) > before:
+                    for offset, dir_path in enumerate(chain):
+                        tasks.insert(before + offset, (dir_path, dir_path, 'dir'))
+                    group_names.append(name)
 
-        # Anything not grouped keeps the old behaviour: straight into the chosen
-        # destination, after the groups.
-        if ungrouped:
-            plan_segment(ungrouped, dest)
+            # Anything not grouped keeps the old behaviour: straight into the
+            # chosen destination, after the groups.
+            if ungrouped:
+                plan_segment(ungrouped, dest)
 
         touch_progress()
         set_state(total=total, total_bytes=needed_bytes)
 
-        log_event('copy start: {} file(s), {}, dest={!r}, groups={}, skipped={}'.format(
+        log_event('copy start: {} file(s), {}, dest={!r}, folders={}, skipped={}'.format(
             total, format_size(needed_bytes), dest, group_names, len(skipped)))
         if skipped:
             set_state(skipped=['{} — {}'.format(p, r) for p, r in skipped[:20]])
@@ -3730,9 +3798,8 @@ HTML_TEMPLATE = """
            what the window is for, not the header. */
         .selected-meta-row { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
         .selected-meta-row .selected-stats { flex:1 1 120px; min-width:0; }
-        /* Three tools, one line: saved operations keeps its word (it is the
-           destination of a saved selection), the two folder actions are
-           icon-only so the row never wraps on a phone. */
+        /* Three tools, one line, all icon-only: the window has a tree to show,
+           and the saved list is one tap away behind the bookmark. */
         .selected-tools { display:flex; align-items:center; gap:5px; flex-wrap:wrap; }
         .tool-btn { display:inline-flex; align-items:center; justify-content:center; gap:5px;
             min-height:34px; padding:0 10px; border-radius:8px; cursor:pointer;
@@ -3804,33 +3871,28 @@ HTML_TEMPLATE = """
             .saved-operation-row-actions .btn { flex:1 1 auto; }
         }
 
-        /* The queue view: a copy folder is a coloured container *inside* the
-           list, not a second panel. Members sit under it behind a thin rail, and
-           everything unassigned follows under a neutral header. The band is the
-           only place the accent fills a row: organisation should be visible
-           before it is read, without turning the window into a colour chart. */
-        .queue-band { display:flex; align-items:center; gap:7px; padding:7px 8px;
-            border-radius:10px; background:var(--accent-soft);
-            border:1px solid var(--accent-line); border-inline-start:3px solid var(--accent);
-            color:var(--text); user-select:none; -webkit-user-select:none; }
-        .queue-band:hover { border-color:var(--accent); }
-        .queue-band.is-drop, .queue-loose-head.is-drop, .queue-empty.is-drop {
-            border-color:var(--accent); border-style:dashed;
+        /* The queue is ONE destination tree. Every row is a node — a selected
+           source folder, a selected file, or a folder created here — and the
+           children sit indented under their container in copy order. A created
+           folder is not a band: it is the same row with a small dot, so the list
+           reads as one plan instead of two models. */
+        .queue-node { cursor:grab; }
+        .queue-node:active { cursor:grabbing; }
+        .queue-node.is-dragging { opacity:.5; }
+        .queue-node.is-moved { animation:orderFlash .5s ease-out; }
+        .queue-node.is-drop { border-color:var(--accent); border-style:dashed;
             background:var(--accent-soft); }
-        .queue-band.is-moved { animation:orderFlash .5s ease-out; }
-        .queue-band { cursor:grab; }
-        .queue-band:active { cursor:grabbing; }
-        .queue-band-icon { width:17px; height:17px; flex:0 0 17px; display:inline-flex;
-            align-items:center; color:var(--accent-text); }
-        .queue-band-icon .icon { width:16px; height:16px; }
-        .queue-band-name { flex:1 1 auto; min-width:0; font-size:calc(12.5px * var(--font-scale));
-            font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-        .queue-band-count { flex-shrink:0; font-size:calc(10px * var(--font-scale));
-            color:var(--accent-text); background:var(--surface-card);
-            border:1px solid var(--accent-line); border-radius:999px; padding:1px 7px; }
-        .queue-band-size { flex-shrink:0; font-size:calc(10px * var(--font-scale));
+        .queue-check-slot { width:18px; height:18px; flex:0 0 18px; }
+        .queue-created-dot { width:7px; height:7px; border-radius:50%; flex:0 0 7px;
+            background:var(--accent); }
+        .queue-created-dot.inline { display:inline-block; width:6px; height:6px;
+            vertical-align:middle; margin-inline-start:4px; }
+        .queue-node-count { flex-shrink:0; font-size:calc(10px * var(--font-scale));
+            color:var(--text-muted); background:var(--surface-field);
+            border:1px solid var(--field-line); border-radius:999px; padding:1px 6px; }
+        .queue-node-size { flex-shrink:0; font-size:calc(10px * var(--font-scale));
             color:var(--text-muted); direction:ltr; min-width:42px; text-align:left; }
-        .queue-band-actions { display:flex; align-items:center; gap:2px; flex-shrink:0; }
+        .queue-node-actions { display:flex; align-items:center; gap:2px; flex-shrink:0; }
         .qbtn { width:26px; height:26px; padding:0; border:1px solid transparent; border-radius:7px;
             background:none; color:var(--text-muted); display:inline-flex; align-items:center;
             justify-content:center; cursor:pointer; }
@@ -3840,21 +3902,17 @@ HTML_TEMPLATE = """
         .queue-rename { flex:1 1 auto; min-width:0; margin:0; padding:3px 8px; border-radius:7px;
             border:1px solid var(--accent); background:var(--surface-field); color:var(--text);
             font-family:inherit; font-size:calc(12.5px * var(--font-scale)); }
-        /* Members: indented one level behind a rail, so the container owns them
-           by shape as well as by colour. */
-        .queue-members { display:flex; flex-direction:column; margin:0 0 4px;
+        /* Children of a container: indented behind one hairline rail, so depth is
+           shape rather than colour. Depth 1/2/3 are the only levels drawn. */
+        .queue-children { display:flex; flex-direction:column; margin:0 0 4px;
             margin-inline-start:14px; padding-inline-start:5px;
-            border-inline-start:2px solid var(--accent-line); }
-        .queue-members .selected-row { padding:6px; }
-        .queue-empty { margin:0 0 4px; margin-inline-start:14px; padding:7px 10px;
-            border:1px dashed var(--border); border-radius:9px; text-align:center;
+            border-inline-start:2px solid var(--field-line); }
+        .queue-children .selected-row { padding:6px; }
+        .queue-children.queue-depth-2 { margin-inline-start:30px; }
+        .queue-children.queue-depth-3 { margin-inline-start:46px; }
+        .queue-empty-hint { margin:0 0 4px; margin-inline-start:14px; padding:7px 10px;
+            border:1px dashed var(--field-line); border-radius:9px; text-align:center;
             color:var(--text-muted); font-size:calc(10.5px * var(--font-scale)); }
-        /* A nested copy folder is still the same band, only indented: the list is
-           flat by design, so depth is carried by a margin and nothing else. */
-        .queue-band.queue-depth-2 { margin-inline-start:16px; }
-        .queue-band.queue-depth-3 { margin-inline-start:32px; }
-        .queue-members.queue-depth-2 { margin-inline-start:30px; }
-        .queue-members.queue-depth-3 { margin-inline-start:46px; }
         .queue-empty-selection { padding:16px 10px; text-align:center; color:var(--text-muted);
             border:1px dashed var(--field-line); border-radius:10px;
             font-size:calc(11.5px * var(--font-scale)); line-height:1.6; }
@@ -3862,17 +3920,6 @@ HTML_TEMPLATE = """
            space under the last one) means "the destination root". */
         .selected-list.is-drop-root { border-color:var(--accent); border-style:dashed;
             background:var(--accent-soft); box-shadow:inset 0 0 0 1px var(--accent-line); }
-        .queue-loose-head { display:flex; align-items:center; gap:7px; padding:6px 8px;
-            border:1px dashed var(--border); border-radius:10px; color:var(--text-muted);
-            font-size:calc(11px * var(--font-scale)); margin-top:2px; }
-        .queue-loose-head.is-drop { color:var(--accent-text); }
-        .queue-loose-icon { width:16px; height:16px; flex:0 0 16px; display:inline-flex;
-            align-items:center; }
-        .queue-loose-icon .icon { width:15px; height:15px; }
-        .queue-loose-name { color:var(--text); font-weight:600; }
-        .queue-loose-note { font-size:calc(10px * var(--font-scale)); }
-        .queue-loose-meta { margin-inline-start:auto; font-size:calc(10px * var(--font-scale));
-            color:var(--text-muted); flex-shrink:0; }
         /* The floating chip that follows the finger during a long-press drag. */
         .queue-drag-ghost { position:fixed; z-index:9999; pointer-events:none;
             transform:translate(-50%, -140%); padding:6px 12px; border-radius:999px;
@@ -3904,7 +3951,6 @@ HTML_TEMPLATE = """
         .selected-row:last-child { border-bottom:none; }
         .selected-row:hover { background:var(--surface-card-2); }
         .selected-row.is-dragging { opacity:.5; }
-        .queue-band.is-dragging { opacity:.5; }
         .selected-row-check { width:18px; height:18px; margin:0; flex-shrink:0; accent-color:var(--accent); cursor:pointer; }
         .bulk-assign-bar { position:sticky; top:0; z-index:2; display:flex; align-items:center; gap:6px;
             flex-wrap:wrap; padding:7px 9px; border:1px solid var(--accent-line); border-radius:10px;
@@ -3914,19 +3960,19 @@ HTML_TEMPLATE = """
         .bulk-select-all input { width:17px; height:17px; margin:0; accent-color:var(--accent); }
         .bulk-count { color:var(--text-muted); font-size:calc(10.5px * var(--font-scale)); }
         .bulk-assign-bar .btn { min-height:32px; padding:5px 9px; }
-        /* Assign / unassign are a pair of icon-only buttons: two long labels
-           were crowding the row, and the icons say it faster. */
-        .bulk-icon { width:32px; height:32px; min-height:32px; padding:0; flex:0 0 32px;
-            border:1px solid var(--border); border-radius:8px; background:none;
-            color:var(--text-muted); display:inline-flex; align-items:center;
-            justify-content:center; cursor:pointer;
-            transition:color .12s ease, border-color .12s ease, background .12s ease; }
-        .bulk-icon .icon { width:16px; height:16px; }
-        .bulk-icon.is-accent { color:var(--accent-text); border-color:var(--accent-line);
-            background:var(--accent-soft); }
-        .bulk-icon.is-sand { color:var(--sand-fill); border-color:var(--sand-fill); }
-        .bulk-icon:hover:not(:disabled) { border-color:currentColor; }
-        .bulk-icon:disabled { opacity:.35; cursor:not-allowed; }
+        /* ONE move control: «نقل إلى…» opens the same sheet the row chip does, and
+           that sheet starts with «بدون مجلد», so it is also the way out. Two
+           icons for in/out were two guesses at what the symbol meant. */
+        .bulk-move { height:32px; min-height:32px; padding:0 10px; flex:0 0 auto;
+            border:1px solid var(--accent-line); border-radius:8px;
+            background:var(--accent-soft); color:var(--accent-text);
+            display:inline-flex; align-items:center; justify-content:center; gap:5px;
+            font-family:inherit; font-size:calc(11px * var(--font-scale)); font-weight:600;
+            cursor:pointer; transition:color .12s ease, border-color .12s ease, background .12s ease; }
+        .bulk-move .icon { width:16px; height:16px; }
+        .bulk-move:hover:not(:disabled) { border-color:var(--accent); background:var(--accent-fill);
+            color:var(--on-accent); }
+        .bulk-move:disabled { opacity:.35; cursor:not-allowed; }
         /* One tap removes every ticked row; the undo line keeps it safe. */
         .bulk-remove { width:32px; height:32px; min-height:32px; padding:0; flex:0 0 32px;
             border:1px solid var(--border); border-radius:8px; background:none; color:var(--text-muted);
@@ -4396,9 +4442,9 @@ HTML_TEMPLATE = """
             <div class="selected-meta-row">
                 <div id="totalSizeSelected" class="selected-stats">جاري حساب المساحة...</div>
                 <div class="selected-tools">
-                    <button type="button" id="savedOperationsBtn" class="tool-btn is-accent"
+                    <button type="button" id="savedOperationsBtn" class="tool-btn is-accent icon-only"
                             title="العمليات المحفوظة" aria-label="العمليات المحفوظة"
-                            onclick="openSavedOperationsModal()"><svg class="icon" aria-hidden="true"><use href="#ico-bookmark"></use></svg><span>العمليات المحفوظة</span></button>
+                            onclick="openSavedOperationsModal()"><svg class="icon" aria-hidden="true"><use href="#ico-bookmark"></use></svg></button>
                     <button type="button" class="tool-btn icon-only" onclick="startNewGroup()"
                             title="مجلد جديد فارغ" aria-label="مجلد جديد"><svg class="icon" aria-hidden="true"><use href="#ico-folder-plus"></use></svg></button>
                     <button type="button" class="tool-btn icon-only is-sand" onclick="smartOrganizeGroups()"
@@ -4429,7 +4475,7 @@ HTML_TEMPLATE = """
             </div>
             <button type="button" class="btn btn-outline btn-sm" id="savedOperationsUpdateBtn"
                     style="display:none;" onclick="updateActiveSavedOperation()">تحديث العملية</button>
-            <div class="saved-save-note">القائمة التي تراها الآن (العناصر والاستثناءات ومجلدات النسخ) تُحفظ كما هي. الوجهة تُختار عند بدء كل نسخة.</div>
+            <div class="saved-save-note">القائمة التي تراها الآن (العناصر والاستثناءات وشجرة المجلدات) تُحفظ كما هي. الوجهة تُختار عند بدء كل نسخة.</div>
         </div>
         <div id="savedOperationsStatus" class="settings-save-state" role="status"
              aria-live="polite" aria-atomic="true" aria-busy="false"></div>
@@ -4944,11 +4990,9 @@ HTML_TEMPLATE = """
     let savedOperationLoadingId = '';
     let saveOperationDialogMode = 'create';
     let saveOperationDialogId = '';
-    // Copy groups: [{id, name, paths: []}]. A selected path belongs to at most
-    // one group, and each group becomes one folder inside the destination when
-    // the copy starts - the source tree is never modified.
-    let copyGroups = [];
-    let nextGroupId = 1;
+    // The queue is one destination tree (see «the queue is one destination
+    // tree» below): a selected path appears once, created folders too, and the
+    // children order is the copy order. The source tree is never modified.
     let selectedSizes = {};      // path -> {bytes, formatted, owner}
     let selectedBrowseExpanded = new Set();
     let selectedBrowseCache = new Map();
@@ -5032,15 +5076,16 @@ HTML_TEMPLATE = """
         document.getElementById('selectedCount').textContent = String(selectedPaths.size);
         pruneSelectedBrowseState();
         if (selectedPaths.size === 0) {
-            // A group only means something for the current selection.
-            copyGroups = [];
+            // A folder only means something for the current selection.
+            queueTree = [];
+            queueCollapsed.clear();
             bulkSelectedPaths.clear();
             selectedSizes = {};
             // The bar must not keep the previous selection's size or ETA.
             selectionSizeSig = '';
             updateSizeDisplay(0);
         } else {
-            syncGroupsWithSelection();
+            syncQueueTreeWithSelection();
             // The bar repeats the size, and the picker window is closed most of
             // the time: ask for it here, not only from «عرض المحدد».
             scheduleSelectionSize();
@@ -5086,53 +5131,25 @@ HTML_TEMPLATE = """
         }).catch(function() {});
     }
 
-    // ---- Copy groups: named parent folders created at copy time only ----
-    // A group is {id, name, paths}. `name` is a breadcrumb ("A/B"): nesting is
-    // a plain path, so there is no second tree model to keep in sync and the
-    // server (sdmp3_groups.prepare_copy_groups) reads exactly this shape.
-    function syncGroupsWithSelection() {
-        copyGroups.forEach(function(g) {
-            g.paths = g.paths.filter(function(p) { return selectedPaths.has(p); });
-        });
-        bulkSelectedPaths.forEach(function(path) {
-            if (!selectedPaths.has(path)) bulkSelectedPaths.delete(path);
-        });
-    }
+    // ---- the queue is one destination tree --------------------------------
+    // Every selected source item appears exactly once, either at the root or
+    // inside another folder. A node is
+    //   {id, kind:'path', path, isDir, children:[]}   a source file/folder
+    //   {id, kind:'created', name, children:[]}       a folder made here
+    // and `children` order *is* the copy order. `selectedPaths` is only the set
+    // of what is selected; the tree decides where each item is written, so a
+    // selected folder and a created folder are containers in exactly the same
+    // way. The source tree on disk is never renamed, moved or deleted.
+    let queueTree = [];
+    let nextQueueId = 1;
+    let queueCollapsed = new Set();   // created folders the user folded away
+    let groupRename = null;           // {id, value} while a created name is edited
 
-    function findGroup(gid) {
-        for (let i = 0; i < copyGroups.length; i++) {
-            if (copyGroups[i].id === gid) return copyGroups[i];
-        }
-        return null;
-    }
-
-    function ensureGroupParents(name) {
-        let parts = groupPathParts(name);
-        for (let i = 1; i < parts.length; i++) {
-            let parentName = parts.slice(0, i).join('/');
-            if (!copyGroups.some(function(group) {
-                return groupPathKey(group.name) === groupPathKey(parentName);
-            })) {
-                copyGroups.push({id: nextGroupId++, name: parentName, paths: []});
-            }
-        }
-    }
-
-    function groupNameForPath(path) {
-        for (let i = 0; i < copyGroups.length; i++) {
-            if (copyGroups[i].paths.indexOf(path) !== -1) return copyGroups[i].name;
-        }
-        return '';
-    }
-
-    // FAT is case-insensitive, so "علوم" and "علوم " collide. The backslash is
-    // built with fromCharCode: the page is a plain Python string, and a raw
-    // backslash here would be eaten before the browser ever sees it.
-    // The '/' is NOT in this set: it is the nesting separator, handled below.
     const GROUP_BAD_CHARS = String.fromCharCode(92) + ':*?"<>|';
     const GROUP_MAX_DEPTH = 3;
     const GROUP_PATH_MAX = 180;
     const GROUP_SEG_MAX = 80;
+
     // "العلماء / ابن باز // دروس" -> ['العلماء','ابن باز','دروس']
     function groupPathParts(raw) {
         return String(raw || '').split('/').map(function(s) { return s.trim(); })
@@ -5156,25 +5173,6 @@ HTML_TEMPLATE = """
         return '';
     }
 
-    function groupNameError(raw, exceptId) {
-        let name = (raw || '').trim();
-        if (!name) return 'اكتب اسماً للمجلد';
-        if (name.length > GROUP_PATH_MAX) return 'المسار طويل جداً (الحد ' + GROUP_PATH_MAX + ' حرفاً)';
-        let parts = groupPathParts(name);
-        if (!parts.length) return 'اكتب اسماً للمجلد';
-        if (parts.length > GROUP_MAX_DEPTH) return 'أقصى تداخل ' + GROUP_MAX_DEPTH + ' مستويات (مثال: العلماء/ابن باز)';
-        for (let i = 0; i < parts.length; i++) {
-            let err = groupSegmentError(parts[i]);
-            if (err) return err;
-        }
-        let key = parts.join('/').toLowerCase();
-        for (let i = 0; i < copyGroups.length; i++) {
-            let g = copyGroups[i];
-            if (g.id !== exceptId && groupPathKey(g.name) === key) return 'يوجد مجلد بنفس الاسم';
-        }
-        return '';
-    }
-
     // "A/B" -> "A › B": the read-out keeps the real nesting, not a slash soup.
     function groupBreadcrumbHtml(name) {
         return groupPathParts(name).map(function(seg) { return esc(seg); })
@@ -5189,157 +5187,444 @@ HTML_TEMPLATE = """
         el.style.display = text ? 'block' : 'none';
     }
 
-    // ---- the queue view: copy folders live inside the list ------------------
-    // This window is the copy *plan*, not a file manager: it never renames,
-    // moves or deletes a source file — it only decides where each selected item
-    // lands inside the destination. A copy folder is a coloured container row;
-    // its members sit under it, and everything unassigned follows under a
-    // neutral header. The order shown is the order the worker writes: every
-    // folder is a segment (planned in this order), then the ungrouped roots.
+    function queueNodeId() { return nextQueueId++; }
 
-    // The copy-folder list *is* the segment order: the worker plans each group in
-    // the order it receives them, so the display order must be the array order
-    // (the arrows move a group in that array). A nested group is a real path now
-    // ("A/B"), so it sits directly under its parent, deepest last.
-    function groupRows() {
-        let rows = [];
-        function pushTree(node) {
-            rows.push(node);
-            let prefix = groupPathKey(node.name) + '/';
-            let depth = groupPathParts(node.name).length;
-            copyGroups.forEach(function(candidate) {
-                if (groupPathParts(candidate.name).length === depth + 1 &&
-                    groupPathKey(candidate.name).indexOf(prefix) === 0) {
-                    pushTree(candidate);
-                }
-            });
+    function makePathNode(path, isDir) {
+        return {id: queueNodeId(), kind: 'path', path: path, isDir: !!isDir, children: []};
+    }
+
+    function makeCreatedNode(name) {
+        return {id: queueNodeId(), kind: 'created', name: name, children: []};
+    }
+
+    function queueBasename(path) {
+        let parts = String(path || '').split('/').filter(Boolean);
+        return parts.length ? parts[parts.length - 1] : String(path || '');
+    }
+
+    function queueNodeLabel(node) {
+        return node.kind === 'created' ? node.name : queueBasename(node.path);
+    }
+
+    function eachQueueNode(fn, nodes) {
+        (nodes || queueTree).forEach(function(node) {
+            fn(node);
+            eachQueueNode(fn, node.children);
+        });
+    }
+
+    function findQueueNode(id, nodes) {
+        let found = null;
+        (nodes || queueTree).some(function(node) {
+            if (node.id === id) { found = node; return true; }
+            found = findQueueNode(id, node.children);
+            return !!found;
+        });
+        return found;
+    }
+
+    // {array, index, node} of the array that holds the node, so a move edits
+    // the real order instead of a copy.
+    function queueNodeLocation(id, nodes) {
+        let list = nodes || queueTree;
+        for (let i = 0; i < list.length; i++) {
+            if (list[i].id === id) return {array: list, index: i, node: list[i]};
+            let inner = queueNodeLocation(id, list[i].children);
+            if (inner) return inner;
         }
-        copyGroups.forEach(function(group) {
-            if (groupPathParts(group.name).length === 1) pushTree(group);
-        });
-        // A folder whose parent is gone must still be visible and deletable.
-        copyGroups.forEach(function(group) {
-            if (rows.indexOf(group) === -1) rows.push(group);
-        });
-        return rows;
+        return null;
     }
 
-    // "A/B/C" -> "a/b" (the folder that contains it, casefolded).
-    function groupParentKey(name) {
-        let parts = groupPathParts(name);
-        parts.pop();
-        return parts.join('/').toLowerCase();
-    }
-
-    // Move one copy folder one step **among its own siblings**: a root moves
-    // between roots, a nested folder between the folders of the same parent.
-    // groupRows() re-emits pre-order afterwards, so a folder always carries its
-    // own subtree and the array the worker receives matches the screen.
-    function moveGroupInOrder(gid, delta) {
-        let group = findGroup(gid);
-        if (!group) return;
-        let parentKey = groupParentKey(group.name);
-        let siblings = groupRows().filter(function(candidate) {
-            return groupParentKey(candidate.name) === parentKey;
-        });
-        let at = siblings.indexOf(group);
-        let to = at < 0 ? -1 : at + (delta < 0 ? -1 : 1);
-        if (at < 0 || to < 0 || to >= siblings.length) return;
-        let other = siblings[to];
-        let i = copyGroups.indexOf(group);
-        let j = copyGroups.indexOf(other);
-        if (i < 0 || j < 0) return;
-        copyGroups[i] = other;
-        copyGroups[j] = group;
-        copyGroups = groupRows();
-        renderGroupUI();
-        flashGroupRow(gid);
-    }
-
-    function flashGroupRow(gid) {
-        let row = document.querySelector('#selectedList .queue-band[data-gid="' + gid + '"]');
-        if (!row) return;
-        row.classList.add('is-moved');
-        try { row.scrollIntoView({ block: 'nearest', behavior: 'auto' }); } catch (_e) {}
-    }
-
-    let groupRename = null;   // {gid, value} while a folder name is edited inline
-
-    function groupLeafName(name) {
-        let parts = groupPathParts(name);
-        return parts.length ? parts[parts.length - 1] : String(name || '');
-    }
-
-    // Legacy saved names may be breadcrumbs; show them as one readable path so
-    // "A › B" is never mistaken for two separate folders in the list.
-    function groupDisplayName(group) {
-        let parts = groupPathParts(group.name);
-        return parts.length ? parts.join(' › ') : group.name;
-    }
-
-    // A copy folder is shown with the number of its items and the bytes it will
-    // write, using the sizes the window already asked for — no extra request.
-    function groupSizeBytes(group) {
-        let seen = {};
-        let bytes = 0;
-        group.paths.forEach(function(path) {
-            let info = selectedSizes[path];
-            if (!info) return;
-            let owner = info.owner || path;
-            if (seen[owner]) return;
-            seen[owner] = true;
-            bytes += info.bytes || 0;
-        });
-        return bytes;
-    }
-
-    // Every folder gets the pair of arrows, not only the top level: nesting is
-    // allowed now, so a folder is ordered among its own siblings.
-    function groupOrderPositions() {
-        let byParent = {};
-        groupRows().forEach(function(group) {
-            let key = groupParentKey(group.name);
-            (byParent[key] || (byParent[key] = [])).push(group);
-        });
-        let positions = {};
-        Object.keys(byParent).forEach(function(key) {
-            let list = byParent[key];
-            list.forEach(function(group, index) {
-                positions[group.id] = {index: index, count: list.length};
+    function queueDescendantIds(node) {
+        let ids = new Set();
+        (function walk(list) {
+            (list || []).forEach(function(child) {
+                ids.add(child.id);
+                walk(child.children);
             });
-        });
+        })(node.children);
+        return ids;
+    }
+
+    function queueIsAncestor(ancestor, node) {
+        if (ancestor === node) return true;
+        return queueDescendantIds(ancestor).has(node.id);
+    }
+
+    // A path node is a root when it is a folder or a .zip; a created folder is
+    // always a root. Plain files are moved by their container, never by arrows,
+    // but they keep their slot when a sibling root moves around them.
+    function queueNodeIsOrderable(node) {
+        return node.kind === 'created' || !!node.isDir || isZipRoot(node.path);
+    }
+
+    function queueOrderPositions() {
+        let positions = {};
+        (function walk(list) {
+            let movable = list.filter(queueNodeIsOrderable);
+            movable.forEach(function(node, index) {
+                positions[node.id] = {index: index, count: movable.length};
+            });
+            list.forEach(function(node) { walk(node.children); });
+        })(queueTree);
         return positions;
     }
 
-    // The list, in the order the worker will write: each folder block (with the
-    // paths it owns, in their stored order), then one block for the ungrouped
-    // items. A path belongs to exactly one block — otherwise it would appear
-    // twice and look copyable twice.
-    function queueBlocks() {
-        let placed = new Set();
-        let blocks = [];
-        groupRows().forEach(function(group) {
-            let paths = group.paths.filter(function(path) {
-                if (!selectedPaths.has(path) || placed.has(path)) return false;
-                placed.add(path);
-                return true;
-            });
-            blocks.push({group: group, paths: paths});
-        });
-        let loose = Array.from(selectedPaths.keys()).filter(function(path) {
-            return !placed.has(path);
-        });
-        if (loose.length || !blocks.length) blocks.push({group: null, paths: loose});
-        return blocks;
+    // The arrows move a row among its *siblings* only: root between roots, a
+    // child between the children of its own container. The order shown is the
+    // segment order the worker receives.
+    function moveQueueNodeInOrder(id, delta) {
+        let loc = queueNodeLocation(id);
+        if (!loc) return;
+        let movable = loc.array.filter(queueNodeIsOrderable);
+        let at = movable.indexOf(loc.node);
+        let to = at < 0 ? -1 : at + (delta < 0 ? -1 : 1);
+        if (at < 0 || to < 0 || to >= movable.length) return;
+        let other = movable[to];
+        let j = loc.array.indexOf(other);
+        loc.array[loc.index] = other;
+        loc.array[j] = loc.node;
+        renderGroupUI();
+        flashQueueNode(id);
     }
 
-    function blockRootPositions(paths) {
-        let roots = paths.filter(function(path) {
-            return selectedPaths.get(path) || isZipRoot(path);
+    function flashQueueNode(id) {
+        let list = document.getElementById('selectedList');
+        if (!list) return;
+        let row = list.querySelector('.queue-node[data-node-id="' + id + '"]');
+        if (!row) return;
+        row.classList.add('is-moved');
+        try { row.scrollIntoView({block: 'nearest', behavior: 'auto'}); } catch (_e) {}
+    }
+
+    function queueHasCreated(nodes) {
+        let found = false;
+        eachQueueNode(function(node) { if (node.kind === 'created') found = true; },
+            nodes || queueTree);
+        return found;
+    }
+
+    // Ids of created folders that hold something right now. A move that takes
+    // their last item leaves an empty folder behind, and an empty folder is a
+    // real folder on the card -- so a container emptied *by this edit* is
+    // dropped, while a folder the user left empty on purpose stays.
+    function filledCreatedIds(nodes) {
+        let ids = new Set();
+        (function walk(list) {
+            (list || []).forEach(function(node) {
+                if (node.kind === 'created' && (node.children || []).length) ids.add(node.id);
+                walk(node.children || []);
+            });
+        })(nodes || queueTree);
+        return ids;
+    }
+
+    function dropEmptiedCreatedNodes(filledBefore) {
+        (function walk(list) {
+            for (let i = list.length - 1; i >= 0; i--) {
+                let node = list[i];
+                walk(node.children || []);
+                if (node.kind === 'created' && filledBefore.has(node.id) &&
+                        !(node.children || []).length) {
+                    list.splice(i, 1);
+                }
+            }
+        })(queueTree);
+    }
+
+    // Removes every created folder and lifts whatever was inside it, in order.
+    function flattenCreatedNodes(nodes) {
+        let out = [];
+        (nodes || []).forEach(function(node) {
+            if (node.kind === 'created') {
+                out.push.apply(out, flattenCreatedNodes(node.children || []));
+                return;
+            }
+            node.children = flattenCreatedNodes(node.children || []);
+            out.push(node);
         });
-        let map = new Map();
-        roots.forEach(function(path, index) { map.set(path, index); });
-        return {map: map, count: roots.length};
+        return out;
+    }
+
+    function remapQueueNodes(nodes, remap) {
+        return (nodes || []).map(function(node) {
+            if (node.kind === 'path') node.path = remap(node.path);
+            node.children = remapQueueNodes(node.children || [], remap);
+            return node;
+        });
+    }
+
+    // ---- selection <-> tree -------------------------------------------------
+    // The tree is pruned first (a deselected path leaves, its plan children step
+    // up one level), then anything selected but missing is appended at the root.
+    function pruneQueueNodes(nodes) {
+        let out = [];
+        nodes.forEach(function(node) {
+            if (node.kind === 'path' && !selectedPaths.has(node.path)) {
+                out.push.apply(out, pruneQueueNodes(node.children || []));
+                return;
+            }
+            if (node.kind === 'path') node.isDir = !!selectedPaths.get(node.path);
+            node.children = pruneQueueNodes(node.children || []);
+            out.push(node);
+        });
+        return out;
+    }
+
+    function syncQueueTreeWithSelection() {
+        queueTree = pruneQueueNodes(queueTree);
+        let present = Object.create(null);
+        eachQueueNode(function(node) {
+            if (node.kind === 'path') present[node.path] = true;
+        });
+        selectedPaths.forEach(function(isDir, path) {
+            if (!present[path]) queueTree.push(makePathNode(path, isDir));
+        });
+    }
+
+    // ---- plan segments: what /transfer/start receives ----------------------
+    // Pre-order: a container's own folder first, then the items inside it.
+    // `dest` is relative to the chosen destination and is where a folder the
+    // user created lands, or the folder that will *contain* a source root (its
+    // own basename is appended by plan_transfer).
+    function queueSegments() {
+        let out = [];
+        (function walk(nodes, parentDest) {
+            nodes.forEach(function(node) {
+                if (node.kind === 'created') {
+                    let rel = parentDest ? parentDest + '/' + node.name : node.name;
+                    out.push({dest: rel, paths: []});
+                    walk(node.children, rel);
+                } else {
+                    out.push({dest: parentDest, paths: [node.path]});
+                    let childDest = parentDest ? parentDest + '/' + queueBasename(node.path)
+                                               : queueBasename(node.path);
+                    walk(node.children, childDest);
+                }
+            });
+        })(queueTree, '');
+        return out;
+    }
+
+    function serializeQueueNodes(nodes) {
+        return (nodes || []).map(function(node) {
+            if (node.kind === 'created') {
+                return {kind: 'created', name: node.name,
+                        children: serializeQueueNodes(node.children)};
+            }
+            return {kind: 'path', path: node.path,
+                    children: serializeQueueNodes(node.children)};
+        });
+    }
+
+    function restoreQueueNodes(raw) {
+        if (!Array.isArray(raw)) return [];
+        return raw.map(function(item) {
+            if (!item || typeof item !== 'object') return null;
+            let children = restoreQueueNodes(item.children || []);
+            if (item.kind === 'created') {
+                if (typeof item.name !== 'string' || !item.name || groupSegmentError(item.name)) return null;
+                let node = makeCreatedNode(item.name);
+                node.children = children;
+                return node;
+            }
+            if (item.kind === 'path' && typeof item.path === 'string' && item.path.charAt(0) === '/') {
+                let node = makePathNode(item.path, !!selectedPaths.get(item.path));
+                node.children = children;
+                return node;
+            }
+            return null;
+        }).filter(Boolean);
+    }
+
+    function findQueuePathNode(path, nodes) {
+        let found = null;
+        (nodes || queueTree).some(function(node) {
+            if (node.kind === 'path' && node.path === path) { found = node; return true; }
+            found = findQueuePathNode(path, node.children);
+            return !!found;
+        });
+        return found;
+    }
+
+    // Legacy state (paths + groups) -> the same tree: each "A/B" group becomes a
+    // chain of created folders, and its paths sit inside the deepest one. Old
+    // saved operations and old localStorage keep opening exactly as they did.
+    function queueTreeFromLegacy(paths, groups) {
+        let tree = [];
+        let byKey = Object.create(null);
+        function ensureChain(name) {
+            let parts = groupPathParts(name);
+            let nodes = tree;
+            let parentKey = '';
+            let node = null;
+            for (let i = 0; i < parts.length; i++) {
+                let key = (parentKey ? parentKey + '/' : '') + parts[i].toLowerCase();
+                if (!byKey[key]) {
+                    byKey[key] = makeCreatedNode(parts[i]);
+                    nodes.push(byKey[key]);
+                }
+                node = byKey[key];
+                nodes = node.children;
+                parentKey = key;
+            }
+            return node;
+        }
+        (groups || []).forEach(function(group) {
+            if (!group || typeof group.name !== 'string') return;
+            let name = groupPathParts(group.name).join('/');
+            if (!name) return;
+            let node = ensureChain(name);
+            (group.paths || []).forEach(function(path) {
+                // The tree being built is the authority here, not queueTree:
+                // a path already placed inside a group must not appear again.
+                if (selectedPaths.has(path) && !findQueuePathNode(path, tree)) {
+                    node.children.push(makePathNode(path, !!selectedPaths.get(path)));
+                }
+            });
+        });
+        (paths || []).forEach(function(path) {
+            if (selectedPaths.has(path) && !findQueuePathNode(path, tree)) {
+                tree.push(makePathNode(path, !!selectedPaths.get(path)));
+            }
+        });
+        return tree;
+    }
+
+    // ---- size and count of one container -----------------------------------
+    function queueSubtreeBytes(node) {
+        let seen = Object.create(null);
+        let bytes = 0;
+        (function walk(n) {
+            if (n.kind === 'path') {
+                let info = selectedSizes[n.path];
+                if (info) {
+                    let owner = info.owner || n.path;
+                    if (!seen[owner]) { seen[owner] = true; bytes += info.bytes || 0; }
+                }
+            }
+            (n.children || []).forEach(walk);
+        })(node);
+        return bytes;
+    }
+
+    function queueSubtreeCount(node) {
+        let count = 0;
+        (function walk(n) {
+            if (n.kind === 'path') count += 1;
+            (n.children || []).forEach(walk);
+        })(node);
+        return count;
+    }
+
+    // ---- create / rename / delete ------------------------------------------
+    // Creating is one tap and starts empty; only the rows ticked in the bulk bar
+    // move inside it, so nothing is placed in a folder the user did not choose.
+    function startNewGroup() {
+        let created = makeCreatedNode(uniqueGroupName('مجلد'));
+        queueTree.push(created);
+        let ticked = Array.from(bulkSelectedPaths).map(function(path) {
+            return findQueuePathNode(path);
+        }).filter(Boolean);
+        ticked.forEach(function(node) {
+            let loc = queueNodeLocation(node.id);
+            if (!loc) return;
+            loc.array.splice(loc.index, 1);
+            created.children.push(node);
+        });
+        bulkSelectedPaths.clear();
+        groupRename = {id: created.id, value: created.name};
+        renderGroupUI();
+        setGroupStatus(ticked.length
+            ? 'اكتب اسماً ثم Enter — دخل المجلد ' + ticked.length + ' عنصر.'
+            : 'اكتب اسماً ثم Enter، ثم اسحب العناصر إليه.');
+    }
+
+    // Deleting never loses anything: the children step up exactly where the
+    // folder was. A selected path also leaves the selection.
+    // Deleting never loses anything: a container's children step up exactly
+    // where the folder was. A selected path also leaves the selection.
+    function deleteQueueNode(id) {
+        let loc = queueNodeLocation(id);
+        if (!loc) return;
+        let node = loc.node;
+        let before = selectionSnapshot();
+        let count = (node.children || []).length;
+        loc.array.splice.apply(loc.array, [loc.index, 1].concat(node.children || []));
+        if (node.kind === 'path') {
+            excludePath(node.path);
+            selectedPaths.delete(node.path);
+        }
+        if (groupRename && groupRename.id === id) groupRename = null;
+        refreshCheckboxStates();
+        if (node.kind === 'created') {
+            showQueueUndo('حُذف «' + queueNodeLabel(node) + '»' +
+                (count ? ' وصعد ' + count + ' عنصراً مكانه.' : '.'), function() {
+                restoreSelectionSnapshot(before);
+            });
+        }
+    }
+
+    function startRenameGroup(id) {
+        let node = findQueueNode(id);
+        if (!node || node.kind !== 'created') return;
+        groupRename = {id: id, value: node.name};
+        renderSelectedRows();
+        setGroupStatus('Enter يحفظ، Esc يلغي.');
+    }
+
+    function cancelGroupRename() {
+        groupRename = null;
+        setGroupStatus('');
+        renderSelectedRows();
+    }
+
+    function groupSiblingNameError(name, node) {
+        let loc = node ? queueNodeLocation(node.id) : null;
+        let siblings = loc ? loc.array : queueTree;
+        let key = name.toLowerCase();
+        let clash = siblings.some(function(other) {
+            if (other === node) return false;
+            return other.kind === 'created'
+                ? other.name.toLowerCase() === key
+                : queueBasename(other.path).toLowerCase() === key;
+        });
+        return clash ? 'يوجد عنصر بنفس الاسم في هذا المستوى' : '';
+    }
+
+    function groupRenameError(name) {
+        let node = findQueueNode(groupRename ? groupRename.id : 0);
+        if (!node) return 'المجلد غير موجود';
+        let err = groupSegmentError(name);
+        if (err) return err;
+        return groupSiblingNameError(name, node);
+    }
+
+    function commitGroupRename() {
+        let node = findQueueNode(groupRename ? groupRename.id : 0);
+        if (!node) { cancelGroupRename(); return; }
+        let name = (groupRename.value || '').trim();
+        let err = groupRenameError(name);
+        if (err) { setGroupStatus(err); return; }
+        node.name = name;
+        groupRename = null;
+        renderGroupUI();
+        setGroupStatus('تم تغيير الاسم.');
+    }
+
+    function uniqueGroupName(base) {
+        let n = 1;
+        while (n < 500) {
+            let candidate = n === 1 ? base : base + ' ' + n;
+            let clash = queueTree.some(function(node) {
+                return node.kind === 'created'
+                    ? node.name.toLowerCase() === candidate.toLowerCase()
+                    : queueBasename(node.path).toLowerCase() === candidate.toLowerCase();
+            });
+            if (!clash) return candidate;
+            n++;
+        }
+        return base + ' ' + Date.now();
     }
 
     function queueEl(tag, className, text) {
@@ -5359,40 +5644,95 @@ HTML_TEMPLATE = """
         return btn;
     }
 
-    // One copy folder = one coloured band. It is intentionally built with
-    // `textContent` for the name: a folder called `"<b>` must stay a name.
-    function queueBand(group, orderPos) {
-        let band = queueEl('div', 'queue-band');
-        let depth = Math.min(groupPathParts(group.name).length, 3);
-        band.classList.add('queue-depth-' + depth);
-        band.setAttribute('data-gid', group.id);
-        band.setAttribute('data-drop', '1');
-        band.setAttribute('draggable', 'true');
-        band.setAttribute('data-key', groupPathKey(group.name));
-        band.title = group.name + ' — اسحبه على مجلد آخر ليصبح داخله، أو على مساحة فارغة ليخرج إلى جذر الوجهة';
+    // One row for every kind of node: a source folder, a source file, or a
+    // folder the user created here. The only difference is the small dot and
+    // the rename action — a created folder is a container exactly like the
+    // selected ones, never a coloured band of its own.
+    function queueNodeRow(node, depth, orderPos) {
+        let isCreated = node.kind === 'created';
+        let isPath = node.kind === 'path';
+        let itemName = queueNodeLabel(node);
+        let isDir = !!node.isDir;
+        let isContainer = !isPath || isDir;
+        let row = queueEl('div', 'queue-node selected-row' +
+            (isCreated ? ' is-created' : '') + (isContainer ? ' is-container' : '') +
+            (depth ? ' is-member' : ''));
+        row.setAttribute('data-node-id', node.id);
+        if (isPath) row.setAttribute('data-path', node.path);
+        row.setAttribute('draggable', 'true');
+        row.title = isCreated
+            ? 'مجلد أنشأته هنا — اسحبه على مجلد آخر ليصبح داخله، أو على مساحة فارغة ليخرج إلى الجذر'
+            : (node.path + ' — اسحبه على مجلد آخر ليصبح داخله، أو على مساحة فارغة ليخرج إلى الجذر');
 
+        // Copy order is the first cell of the row (the far edge in RTL), before
+        // the row checkbox; a plain file keeps the empty slot so names align.
         if (orderPos && orderPos.count > 1) {
             let ctl = queueEl('div', 'order-ctl');
             ctl.appendChild(orderButton('ico-arrow-up',
-                'تقديم مجلد «' + groupLeafName(group.name) + '» في ترتيب النسخ',
+                'تقديم «' + itemName + '» في ترتيب النسخ',
                 orderPos.index === 0,
-                function() { moveGroupInOrder(group.id, -1); }));
+                function() { moveQueueNodeInOrder(node.id, -1); }));
             ctl.appendChild(orderButton('ico-arrow-down',
-                'تأخير مجلد «' + groupLeafName(group.name) + '» في ترتيب النسخ',
+                'تأخير «' + itemName + '» في ترتيب النسخ',
                 orderPos.index === orderPos.count - 1,
-                function() { moveGroupInOrder(group.id, 1); }));
-            band.appendChild(ctl);
+                function() { moveQueueNodeInOrder(node.id, 1); }));
+            row.appendChild(ctl);
         } else {
             let slot = queueEl('span', 'order-slot');
             slot.setAttribute('aria-hidden', 'true');
-            band.appendChild(slot);
+            row.appendChild(slot);
         }
 
-        let icon = queueEl('span', 'queue-band-icon');
-        icon.innerHTML = spriteIcon('ico-folder');
-        band.appendChild(icon);
+        if (isPath) {
+            let selectCheck = document.createElement('input');
+            selectCheck.type = 'checkbox';
+            selectCheck.className = 'selected-row-check bulk-item-check';
+            selectCheck.setAttribute('data-path', node.path);
+            selectCheck.setAttribute('aria-label', 'تحديد ' + itemName);
+            selectCheck.checked = bulkSelectedPaths.has(node.path);
+            row.appendChild(selectCheck);
+        } else {
+            let slot = queueEl('span', 'queue-check-slot');
+            slot.setAttribute('aria-hidden', 'true');
+            row.appendChild(slot);
+        }
 
-        if (groupRename && groupRename.gid === group.id) {
+        if (isCreated) {
+            let open = !queueCollapsed.has(node.id);
+            let hasChildren = (node.children || []).length > 0;
+            let toggle = document.createElement('button');
+            toggle.type = 'button';
+            toggle.className = 'selected-browse-toggle root' + (open ? ' open' : '');
+            toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+            toggle.setAttribute('aria-label', (open ? 'طي' : 'فتح') + ' ما داخل ' + itemName);
+            toggle.title = open ? 'طي ما داخل المجلد' : 'فتح ما داخل المجلد';
+            toggle.innerHTML = spriteIcon('ico-chevron-right');
+            if (hasChildren) toggle.onclick = function() { toggleQueueNode(node.id); };
+            else toggle.disabled = true;
+            row.appendChild(toggle);
+        } else if (isDir) {
+            let expanded = selectedBrowseExpanded.has(node.path);
+            let browseToggle = document.createElement('button');
+            browseToggle.type = 'button';
+            browseToggle.className = 'selected-browse-toggle root' + (expanded ? ' open' : '');
+            browseToggle.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+            browseToggle.setAttribute('aria-label',
+                (expanded ? 'طي' : 'فتح') + ' محتويات ' + itemName);
+            browseToggle.title = expanded ? 'طي محتويات المجلد' : 'فتح محتويات المجلد لاستثناء عناصر';
+            browseToggle.innerHTML = spriteIcon('ico-chevron-right');
+            browseToggle.onclick = function() { toggleSelectedBrowse(node.path); };
+            row.appendChild(browseToggle);
+        } else {
+            let slot = queueEl('span', 'selected-row-chevron-slot');
+            slot.setAttribute('aria-hidden', 'true');
+            row.appendChild(slot);
+        }
+
+        let iconEl = queueEl('span', 'selected-row-icon');
+        iconEl.innerHTML = isContainer ? iconDir : fileIcon(itemName);
+        row.appendChild(iconEl);
+
+        if (isCreated && groupRename && groupRename.id === node.id) {
             let input = document.createElement('input');
             input.type = 'text';
             input.id = 'gtRenameInput';
@@ -5401,64 +5741,85 @@ HTML_TEMPLATE = """
             input.autocomplete = 'off';
             input.setAttribute('aria-label', 'اسم المجلد');
             input.value = groupRename.value;
-            band.appendChild(input);
+            row.appendChild(input);
         } else {
-            let name = queueEl('div', 'queue-band-name', groupDisplayName(group));
-            name.title = group.name;
-            band.appendChild(name);
-            band.appendChild(queueEl('span', 'queue-band-count', String(group.paths.length)))
-                .title = 'عدد العناصر داخل المجلد';
-            let bytes = groupSizeBytes(group);
-            if (bytes) band.appendChild(queueEl('span', 'queue-band-size', formatBytes(bytes)));
+            let nameEl = queueEl('div', 'truncate-text selected-row-name', itemName);
+            nameEl.title = isCreated ? itemName : node.path;
+            row.appendChild(nameEl);
+            if (isCreated) {
+                let dot = queueEl('span', 'queue-created-dot');
+                dot.title = 'مجلد منشأ يدوياً';
+                dot.setAttribute('aria-label', 'مجلد منشأ يدوياً');
+                row.appendChild(dot);
+            }
+            if (isContainer) {
+                // A path row already ends with its own size, so its badge counts
+                // only what the plan places *inside* it; a created folder owns
+                // nothing, so it shows its whole contents.
+                let inside = queueSubtreeCount(node) - (isPath ? 1 : 0);
+                if (inside > 0) {
+                    row.appendChild(queueEl('span', 'queue-node-count', String(inside)));
+                    if (!isPath) {
+                        let bytes = queueSubtreeBytes(node);
+                        if (bytes) {
+                            row.appendChild(queueEl('span', 'queue-node-size', formatBytes(bytes)));
+                        }
+                    }
+                }
+            }
         }
 
-        let actions = queueEl('div', 'queue-band-actions');
-        if (groupRename && groupRename.gid === group.id) {
-            actions.appendChild(queueAction('rename-save', 'حفظ (Enter)', spriteIcon('ico-check')));
-            actions.appendChild(queueAction('rename-cancel', 'إلغاء (Esc)', spriteIcon('ico-close'), true));
-        } else {
-            actions.appendChild(queueAction('rename', 'إعادة تسمية المجلد', spriteIcon('ico-pencil')));
-            actions.appendChild(queueAction('delete', 'حذف المجلد',
-                '<svg class="icon" viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path></svg>', true));
+        // Every row keeps the folder chip: with one tree a member can be nested
+        // as deep as the plan allows, so its way out cannot disappear.
+        if (isPath) {
+            let chip = document.createElement('button');
+            chip.type = 'button';
+            chip.className = 'group-chip none';
+            chip.setAttribute('data-node-id', node.id);
+            chip.setAttribute('data-act', 'assign');
+            chip.title = 'نقل إلى…';
+            chip.setAttribute('aria-label', 'نقل «' + itemName + '» إلى مجلد');
+            chip.innerHTML = spriteIcon('ico-folder');
+            row.appendChild(chip);
+
+            let sizeEl = queueEl('span', 'selected-row-size');
+            let info = selectedSizes[node.path];
+            sizeEl.textContent = info ? info.formatted : '...';
+            row.appendChild(sizeEl);
         }
-        band.appendChild(actions);
-        return band;
+
+        if (isCreated) {
+            let actions = queueEl('div', 'queue-node-actions');
+            if (groupRename && groupRename.id === node.id) {
+                actions.appendChild(queueAction('rename-save', 'حفظ (Enter)', spriteIcon('ico-check')));
+                actions.appendChild(queueAction('rename-cancel', 'إلغاء (Esc)', spriteIcon('ico-close'), true));
+            } else {
+                actions.appendChild(queueAction('rename', 'إعادة تسمية المجلد', spriteIcon('ico-pencil')));
+                actions.appendChild(queueAction('delete', 'حذف المجلد',
+                    '<svg class="icon" viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path></svg>', true));
+            }
+            row.appendChild(actions);
+        } else {
+            let removeBtn = queueEl('button', 'selected-remove');
+            removeBtn.type = 'button';
+            removeBtn.setAttribute('aria-label', 'إزالة «' + itemName + '»');
+            removeBtn.title = 'إزالة من العناصر المحددة';
+            removeBtn.innerHTML = spriteIcon('ico-remove');
+            removeBtn.onclick = function() { unselectFromModal(node.path); };
+            row.appendChild(removeBtn);
+        }
+
+        return row;
     }
 
-    function queueEmptyHint(group) {
-        let hint = queueEl('div', 'queue-empty',
-            'مجلد فارغ — اسحب عناصر إليه أو أسنِدها من الشريط الجماعي');
-        hint.setAttribute('data-drop', '1');
-        hint.setAttribute('data-gid', group.id);
-        return hint;
-    }
-
-    // The neutral header of the ungrouped block: those items land directly in
-    // the destination root. It doubles as the "take it out of its folder" drop
-    // target, which is why it is a real row and not a caption.
-    function queueLooseHead(paths) {
-        let head = queueEl('div', 'queue-loose-head');
-        head.setAttribute('data-drop', '1');
-        head.setAttribute('data-loose', '1');
-        head.title = 'العناصر غير المسنَدة تُنسخ مباشرة داخل الوجهة — أفلت صفاً هنا لإخراجه من مجلده';
-        let icon = queueEl('span', 'queue-loose-icon');
-        icon.innerHTML = spriteIcon('ico-folder');
-        head.appendChild(icon);
-        head.appendChild(queueEl('span', 'queue-loose-name', 'بدون مجلد'));
-        head.appendChild(queueEl('span', 'queue-loose-note', 'تُنسخ في جذر الوجهة'));
-        let seen = {};
-        let bytes = 0;
-        paths.forEach(function(path) {
-            let info = selectedSizes[path];
-            if (!info) return;
-            let owner = info.owner || path;
-            if (seen[owner]) return;
-            seen[owner] = true;
-            bytes += info.bytes || 0;
-        });
-        head.appendChild(queueEl('span', 'queue-loose-meta',
-            paths.length + (bytes ? ' · ' + formatBytes(bytes) : '')));
-        return head;
+    // Created folders fold/unfold like any tree node. The folded set lives for
+    // the session only: node ids are re-issued on restore, so remembering them
+    // across a refresh would point at nothing.
+    function toggleQueueNode(id) {
+        if (queueCollapsed.has(id)) queueCollapsed.delete(id);
+        else queueCollapsed.add(id);
+        renderSelectedRows();
+        scheduleUiSave();
     }
 
     function bindGroupRenameInput() {
@@ -5480,230 +5841,70 @@ HTML_TEMPLATE = """
         });
     }
 
-    // The error for renaming the *last* segment: a nested folder keeps its
-    // parent path, and every descendant folder moves with it.
-    function groupRenameError(seg) {
-        let g = findGroup(groupRename ? groupRename.gid : 0);
-        if (!g) return 'المجلد غير موجود';
-        seg = (seg || '').trim();
-        let err = groupSegmentError(seg);
-        if (err) return err;
-        // Renaming a folder renames its descendants too. A leaf may contain '/'
-        // (the nesting separator), so check the resulting chain depth as well —
-        // otherwise the copy route would reject the group after the fact.
-        let depthErr = window.SDMP3GroupOps.renameDepthError(copyGroups, g, seg);
-        if (depthErr) return depthErr;
-        let parts = groupPathParts(g.name);
-        let parentParts = parts.slice(0, -1);
-        let oldKey = groupPathKey(g.name);
-        let mine = {};
-        let proposals = [];
-        copyGroups.forEach(function(other) {
-            let k = groupPathKey(other.name);
-            if (k === oldKey || k.indexOf(oldKey + '/') === 0) {
-                mine[other.id] = true;
-                proposals.push(parentParts.concat([seg])
-                    .concat(groupPathParts(other.name).slice(parts.length)));
-            }
-        });
-        for (let i = 0; i < proposals.length; i++) {
-            let full = proposals[i].join('/');
-            if (full.length > GROUP_PATH_MAX) return 'المسار طويل جداً (الحد ' + GROUP_PATH_MAX + ' حرفاً)';
-            let key = full.toLowerCase();
-            for (let j = 0; j < copyGroups.length; j++) {
-                if (mine[copyGroups[j].id]) continue;
-                if (groupPathKey(copyGroups[j].name) === key) return 'يوجد مجلد بنفس الاسم';
+    // ---- moving a node in the plan -----------------------------------------
+    // Dropping is the only way to nest besides "نقل إلى…". It changes the plan
+    // only: the source folder is never renamed, moved or deleted.
+    function queueAllNodeIds(nodes) {
+        let ids = new Set();
+        (function walk(list) {
+            (list || []).forEach(function(node) { ids.add(node.id); walk(node.children); });
+        })(nodes || queueTree);
+        return ids;
+    }
+
+    // Every rule lives here, so drag and the assign sheet cannot disagree.
+    function queueDropError(node, container) {
+        if (!node) return 'العنصر غير موجود';
+        if (container) {
+            if (node.id === container.id) return 'لا يمكن وضع المجلد داخل نفسه';
+            if (queueDescendantIds(node).has(container.id)) {
+                return 'لا يمكن وضع المجلد داخل أحد مجلداته';
             }
         }
-        return '';
-    }
-
-    function startRenameGroup(gid) {
-        let g = findGroup(gid);
-        if (!g) return;
-        groupRename = {gid: gid, value: groupPathParts(g.name).slice(-1)[0]};
-        renderSelectedRows();
-        setGroupStatus('Enter يحفظ، Esc يلغي.');
-    }
-
-    function cancelGroupRename() {
-        groupRename = null;
-        setGroupStatus('');
-        renderSelectedRows();
-    }
-
-    function commitGroupRename() {
-        if (!groupRename) return;
-        let g = findGroup(groupRename.gid);
-        if (!g) { cancelGroupRename(); return; }
-        let seg = (groupRename.value || '').trim();
-        let err = groupRenameError(seg);
-        if (err) { setGroupStatus(err); return; }
-        let parts = groupPathParts(g.name);
-        let oldKey = groupPathKey(g.name);
-        let base = parts.slice(0, -1).concat([seg]);
-        // A renamed folder renames every nested group under it, otherwise the
-        // child would point at a parent path that no longer exists.
-        copyGroups.forEach(function(other) {
-            let k = groupPathKey(other.name);
-            if (k === oldKey || k.indexOf(oldKey + '/') === 0) {
-                other.name = base.concat(groupPathParts(other.name).slice(parts.length)).join('/');
-            }
+        // The same destination folder twice must be refused *before* the worker
+        // plans it, because the two trees would mix into one folder. The root
+        // has no container node, so null means queueTree.
+        let name = queueNodeLabel(node).toLowerCase();
+        let siblings = container ? (container.children || []) : queueTree;
+        let clash = siblings.some(function(other) {
+            return other.id !== node.id && queueNodeLabel(other).toLowerCase() === name;
         });
-        groupRename = null;
-        setGroupStatus('');
-        renderGroupUI();
-        setGroupStatus('تم تغيير الاسم.');
+        return clash ? 'يوجد عنصر بنفس الاسم داخل هذا المجلد' : '';
     }
 
-    function uniqueGroupName(base, parentName) {
-        let n = 1;
-        while (n < 500) {
-            let leaf = base + ' ' + n;
-            let name = parentName ? parentName + '/' + leaf : leaf;
-            if (groupNameError(name, null) === '') return name;
-            n++;
-        }
-        let leaf = base + ' ' + Date.now();
-        return parentName ? parentName + '/' + leaf : leaf;
-    }
-
-    // Creating a folder is one tap and starts empty. Only the rows ticked in the
-    // bulk bar are assigned to it; the rest stay where they are, so nothing is
-    // moved into a folder the user did not put it in.
-    function startNewGroup() {
-        let name = uniqueGroupName('مجلد', '');
-        let g = {id: nextGroupId++, name: name, paths: []};
-        copyGroups.push(g);
-        let ticked = Array.from(bulkSelectedPaths).filter(function(p) {
-            return selectedPaths.has(p);
-        });
-        let moved = 0;
-        if (ticked.length) {
-            let result = window.SDMP3GroupOps.assignPaths(
-                copyGroups, ticked, g.id, Array.from(selectedPaths.keys()));
-            if (!result.error) { copyGroups = result.groups; moved = result.moved || 0; }
-        }
-        bulkSelectedPaths.clear();
-        // Rename validation accepts one folder segment, not a full breadcrumb.
-        groupRename = {gid: g.id, value: window.SDMP3GroupOps.leafName(name)};
+    // Moves `node` to `container` (a created/source folder node, or null for the
+    // destination root) at `index` (append when omitted).
+    function moveQueueNode(node, container, index) {
+        let loc = queueNodeLocation(node.id);
+        if (!loc) return false;
+        let err = queueDropError(node, container);
+        if (err) { setGroupStatus(err, 'warning'); return false; }
+        loc.array.splice(loc.index, 1);
+        let target = container ? container.children : queueTree;
+        let at = typeof index === 'number' ? Math.max(0, Math.min(index, target.length)) : target.length;
+        target.splice(at, 0, node);
+        if (container && container.kind === 'created') queueCollapsed.delete(container.id);
         renderGroupUI();
-        setGroupStatus(moved
-            ? 'اكتب اسماً ثم Enter — سيدخل المجلد ' + moved + ' عنصر.'
-            : 'اكتب اسماً ثم Enter، ثم اسحب العناصر إليه.');
-    }
-
-    function deleteGroup(gid) {
-        let g = findGroup(gid);
-        if (!g) return;
-        // Deleting a folder never unselects its files: it only puts them back
-        // in "بدون مجلد". A nested folder goes with its parent, because "A/B"
-        // without "A" would be a path with no folder of its own.
-        let key = groupPathKey(g.name);
-        copyGroups = copyGroups.filter(function(other) {
-            let k = groupPathKey(other.name);
-            return !(k === key || k.indexOf(key + '/') === 0);
-        });
-        // A rename that was open on this folder has lost its target input.
-        if (groupRename && !findGroup(groupRename.gid)) groupRename = null;
-        renderGroupUI();
-        setGroupStatus('حُذف المجلد.');
-    }
-
-    function movePathsToGroup(paths, gid) {
-        let wanted = Array.from(new Set(paths || [])).filter(function(path) {
-            return selectedPaths.has(path);
-        });
-        if (!wanted.length) return false;
-        let result = window.SDMP3GroupOps.assignPaths(
-            copyGroups, wanted, gid, Array.from(selectedPaths.keys()));
-        if (result.error) { setGroupStatus(result.error); return false; }
-        copyGroups = result.groups;
-        // These checkboxes are only the temporary bulk-action selection. Keep
-        // the source paths selected for copying, but clear the assignment batch
-        // so the next operation starts with an intentional selection.
-        bulkSelectedPaths.clear();
-        if (gid) {
-            let target = findGroup(gid);
-            if (!target) return false;
-            setGroupStatus('تم إسناد ' + result.moved + ' عنصر إلى «' +
-                groupPathParts(target.name).join(' › ') + '».');
-        } else {
-            setGroupStatus('تم إخراج ' + result.moved + ' عنصر من المجلد.');
-        }
-        renderGroupUI();
-        updateBulkSelectionControls();
         return true;
     }
 
-    function movePathToGroup(path, gid) {
-        movePathsToGroup([path], gid);
+    function queueDropName(container) {
+        return container ? queueNodeLabel(container) : 'جذر الوجهة';
     }
 
-    // Dropping one copy folder on another makes it a **nested folder** in the
-    // plan: "B" becomes "A/B" and keeps its items. `SDMP3GroupOps.moveGroup`
-    // owns the rules (self/subtree, casefold duplicates, depth ≤ 3, FAT names),
-    // so the page never re-implements them. Nothing on the source is touched.
-    function nestGroups(sourceGid, targetGid) {
-        if (!sourceGid || !targetGid || Number(sourceGid) === Number(targetGid)) return false;
-        let source = findGroup(Number(sourceGid));
-        let target = findGroup(Number(targetGid));
-        if (!source || !target) return false;
-        let sourceName = groupDisplayName(source);
-        let targetName = groupDisplayName(target);
-        let snapshot = copyGroups.map(function(group) {
-            return {id: group.id, name: group.name, paths: group.paths.slice()};
-        });
-        let result = window.SDMP3GroupOps.moveGroup(copyGroups, source.id, target.id);
-        if (result.error) { setGroupStatus(result.error, 'warning'); return false; }
-        if (!result.moved) {
-            setGroupStatus('«' + sourceName + '» داخل هذا المجلد بالفعل.');
-            return false;
-        }
-        copyGroups = result.groups;
-        copyGroups = groupRows();
-        if (groupRename) groupRename = null;
-        renderGroupUI();
-        showQueueUndo('نُقل «' + sourceName + '» داخل «' + targetName + '».', function() {
-            copyGroups = snapshot;
+    function dropNodeInto(node, container) {
+        let before = serializeQueueNodes(queueTree);
+        if (!moveQueueNode(node, container)) return false;
+        showQueueUndo('نُقل «' + queueNodeLabel(node) + '» إلى «' +
+            queueDropName(container) + '».', function() {
+            queueTree = restoreQueueNodes(before);
             renderGroupUI();
         });
-        setGroupStatus('«' + sourceName + '» صار داخل «' + targetName +
-            '» — المصدر لم يُلمس، والتغيير على خطة النسخ فقط.');
+        setGroupStatus('«' + queueNodeLabel(node) + '» صار داخل «' +
+            queueDropName(container) + '» — المصدر لم يُلمس، والتغيير على خطة النسخ فقط.');
         return true;
     }
 
-    // Dropping a folder on the empty surface (or on «بدون مجلد») moves it back
-    // to the destination root: "A/B" becomes "B" again, subtree included.
-    function unnestGroup(gid) {
-        let source = findGroup(Number(gid));
-        if (!source) return false;
-        if (groupPathParts(source.name).length <= 1) {
-            setGroupStatus('«' + groupDisplayName(source) + '» في جذر الوجهة بالفعل.');
-            return false;
-        }
-        let sourceName = groupDisplayName(source);
-        let snapshot = copyGroups.map(function(group) {
-            return {id: group.id, name: group.name, paths: group.paths.slice()};
-        });
-        let result = window.SDMP3GroupOps.moveGroup(copyGroups, source.id, null);
-        if (result.error) { setGroupStatus(result.error, 'warning'); return false; }
-        if (!result.moved) return false;
-        copyGroups = result.groups;
-        copyGroups = groupRows();
-        if (groupRename) groupRename = null;
-        renderGroupUI();
-        showQueueUndo('أُخرج «' + sourceName + '» إلى جذر الوجهة.', function() {
-            copyGroups = snapshot;
-            renderGroupUI();
-        });
-        let moved = findGroup(Number(gid));
-        setGroupStatus('«' + (moved ? groupDisplayName(moved) : sourceName) +
-            '» يُنسخ الآن في جذر الوجهة.');
-        return true;
-    }
-
-    // Dropping one row on a folder row moves it.
     function clearGroupDropTargets() {
         let targets = document.querySelectorAll('#selectedList .is-drop');
         for (let i = 0; i < targets.length; i++) targets[i].classList.remove('is-drop');
@@ -5719,17 +5920,20 @@ HTML_TEMPLATE = """
 
     function dropTargetFor(node, point) {
         if (!node || !node.closest) return null;
-        let band = node.closest('.queue-band[data-drop], .queue-empty[data-drop]');
-        if (band) {
-            return {element: band, gid: Number(band.getAttribute('data-gid')) || 0, loose: false};
+        let row = node.closest('.queue-node[data-node-id]');
+        if (row) {
+            let id = Number(row.getAttribute('data-node-id')) || 0;
+            // A plain file cannot hold anything, so it is not a target: the
+            // pointer falls through to the container around it.
+            if (row.classList.contains('is-container')) {
+                return {element: row, nodeId: id};
+            }
         }
-        let loose = node.closest('.queue-loose-head[data-drop]');
-        if (loose) return {element: loose, gid: 0, loose: true, root: true};
-        // No row under the finger: the list's own surface — the margins on both
-        // sides and the space under the last row — means the destination root.
+        // No container under the finger: the list's own surface — the margins on
+        // both sides and the space under the last row — means the root.
         let list = document.getElementById('selectedList');
         if (list && point && pointInside(list, point.x, point.y)) {
-            return {element: list, gid: 0, loose: true, root: true};
+            return {element: list, nodeId: 0, root: true};
         }
         return null;
     }
@@ -5746,15 +5950,11 @@ HTML_TEMPLATE = """
     // long-press drag (touch), so both always behave the same.
     function applyQueueDrop(target, payload) {
         if (!target || !payload) return false;
-        if (payload.kind === 'group') {
-            // A folder dropped on the list's surface (or on «بدون مجلد») leaves
-            // its parent folder; a folder dropped on a folder becomes its child.
-            if (target.root || target.loose) return unnestGroup(payload.value);
-            return nestGroups(payload.value, target.gid);
-        }
-        // A row dropped on the surface (or on «بدون مجلد») is unassigned.
-        if (target.root || target.loose) return movePathsToGroup([payload.value], 0);
-        return movePathsToGroup([payload.value], target.gid);
+        let node = findQueueNode(Number(payload.value));
+        if (!node) return false;
+        let container = target.root ? null : findQueueNode(target.nodeId);
+        if (container && container.kind !== 'created' && !container.isDir) return false;
+        return dropNodeInto(node, container);
     }
 
     // ---- «تنظيم ذكي»: gather the selection under one shared source folder ----
@@ -5798,14 +5998,17 @@ HTML_TEMPLATE = """
             SMART_DEPTH);
         if (!segs.length) segs = clampGroupSegments(['المصدر'], SMART_DEPTH);
         let name = segs.join('/');
-        let key = groupPathKey(name);
-        let existing = Object.create(null);
-        copyGroups.forEach(function(g) { existing[groupPathKey(g.name)] = true; });
+        // "موجود" means the proposal lands in a folder that is already in the
+        // plan (created here, or a selected source folder of that name).
+        let key = name.toLowerCase();
+        let existing = queueTree.some(function(node) {
+            return queueNodeLabel(node).toLowerCase() === key;
+        });
         return [{
             name: name,
             paths: selected,
             checked: true,
-            existing: !!existing[key],
+            existing: existing,
         }];
     }
 
@@ -5865,54 +6068,60 @@ HTML_TEMPLATE = """
         setGroupStatus('');
     }
 
+    // Applying the proposal moves the chosen rows into one folder at the root —
+    // the folder already in the plan when there is one, a new one otherwise.
+    // Existing children of that folder that are not part of the selection stay.
     function applySmartPreview() {
         if (!smartPreview) return;
         let chosen = smartPreview.filter(function(p) { return p.checked; });
         if (!chosen.length) { setGroupStatus('لم تختر شيئاً للتطبيق.'); return; }
-        // Build the next group list first. Whatever this proposal moves leaves
-        // its previous folder, but existing members NOT in the selection are
-        // preserved. Nothing is committed until the list is complete.
-        let moving = new Set();
-        chosen.forEach(function(p) {
-            p.paths.forEach(function(x) { moving.add(x); });
-        });
-        let next = copyGroups.map(function(g) {
-            return {id: g.id, name: g.name, paths: g.paths.slice()};
-        });
-        next.forEach(function(g) {
-            g.paths = g.paths.filter(function(p) { return !moving.has(p); });
-        });
-        next = next.filter(function(g) { return g.paths.length > 0; });
+        let before = serializeQueueNodes(queueTree);
+        let filled = filledCreatedIds(queueTree);
         chosen.forEach(function(p) {
             let key = groupPathKey(p.name);
-            let target = null;
-            for (let i = 0; i < next.length; i++) {
-                if (groupPathKey(next[i].name) === key) { target = next[i]; break; }
-            }
+            let target = queueTree.filter(function(node) { return node.kind === 'created'; })
+                .filter(function(node) { return groupPathKey(node.name) === key; })[0];
             if (!target) {
-                target = {id: nextGroupId++, name: p.name, paths: []};
-                next.push(target);
+                target = makeCreatedNode(p.name);
+                queueTree.push(target);
             }
-            let ordered = target.paths.slice();
-            p.paths.forEach(function(x) { if (ordered.indexOf(x) === -1) ordered.push(x); });
-            target.paths = ordered;
+            p.paths.forEach(function(path) {
+                let node = findQueuePathNode(path);
+                if (!node) return;
+                let loc = queueNodeLocation(node.id);
+                if (!loc) return;
+                if (loc.node === target) return;
+                loc.array.splice(loc.index, 1);
+                if ((target.children || []).indexOf(node) === -1) target.children.push(node);
+            });
+            queueCollapsed.delete(target.id);
         });
-        copyGroups = next;
+        dropEmptiedCreatedNodes(filled);
         smartPreview = null;
         renderSmartPreview();
         renderGroupUI();
+        showQueueUndo('نُظم التحديد في مجلد واحد.', function() {
+            queueTree = restoreQueueNodes(before);
+            renderGroupUI();
+        });
         setGroupStatus('تم التنظيم في ' + chosen.length + ' مجلد — راجع الشجرة قبل النسخ.');
     }
 
+    // A compact read-out of the planned folders (created ones only): the pill
+    // above the browser says why this copy will write extra folders.
     function renderGroupPill() {
         let pill = document.getElementById('cartGroupPill');
         if (!pill) return;
-        let used = copyGroups.filter(function(g) { return g.paths.length > 0; });
-        if (!selectedPaths.size || !used.length) { pill.style.display = 'none'; return; }
-        let names = used.map(function(g) { return groupPathParts(g.name).join(' › '); }).join('، ');
+        let created = [];
+        eachQueueNode(function(node) {
+            if (node.kind === 'created') created.push(queueNodeDisplayPath(node));
+        });
+        if (!selectedPaths.size || !created.length) { pill.style.display = 'none'; return; }
         pill.style.display = 'inline-block';
-        pill.textContent = (used.length === 1 ? 'مجلد: ' : 'مجلدات: ') + names;
-        pill.title = 'سيتم إنشاء «' + names + '» داخل الوجهة — اضغط للعرض والتعديل';
+        let names = created.slice(0, 3).map(function(name) { return esc(name); }).join('، ') +
+            (created.length > 3 ? ' و' + (created.length - 3) + ' أخرى' : '');
+        pill.innerHTML = spriteIcon('ico-folder') + '<span>' + names + '</span>';
+        pill.title = 'سيتم إنشاء مجلدات داخل الوجهة — اضغط للعرض والتعديل';
     }
 
     function renderGroupUI() {
@@ -5924,8 +6133,8 @@ HTML_TEMPLATE = """
     }
 
     // ---- folder assignment sheet ------------------------------------------
-    // The folder chip on a selected file opens this list. It is the
-    // touch-friendly way to do what drag & drop does on a desktop.
+    // The folder chip on a row, and «نقل إلى…» in the bulk bar, open this list:
+    // it is the touch-friendly way to do what drag & drop does on a desktop.
     let assignPaths = [];
 
     function closeAssignGroup(event) {
@@ -5944,7 +6153,7 @@ HTML_TEMPLATE = """
         let label = document.getElementById('assignPathName');
         if (label) {
             label.textContent = assignPaths.length === 1
-                ? assignPaths[0] : 'تعيين ' + assignPaths.length + ' عناصر معاً';
+                ? assignPaths[0] : 'نقل ' + assignPaths.length + ' عناصر معاً';
             label.title = assignPaths.length === 1 ? assignPaths[0] : assignPaths.join('\\n');
         }
         let err = document.getElementById('assignError');
@@ -5956,30 +6165,103 @@ HTML_TEMPLATE = """
         if (modal) modal.style.display = 'flex';
     }
 
+    // The chain of nodes from a root down to `node`, so a label can show real
+    // nesting ("A › B") instead of a name that may repeat at another level.
+    function queueAncestors(node, nodes) {
+        let list = nodes || queueTree;
+        for (let i = 0; i < list.length; i++) {
+            if (list[i].id === node.id) return [list[i]];
+            let inner = queueAncestors(node, list[i].children || []);
+            if (inner) return [list[i]].concat(inner);
+        }
+        return null;
+    }
+
+    // "A › B": the real nesting of a container, for the sheet and the pill.
+    function queueNodeDisplayPath(node) {
+        let chain = queueAncestors(node) || [node];
+        return chain.map(queueNodeLabel).join(' › ');
+    }
+
+    function queueNodeParent(node) {
+        let chain = queueAncestors(node);
+        return chain && chain.length > 1 ? chain[chain.length - 2] : null;
+    }
+
+    function queueContainers() {
+        let out = [];
+        (function walk(list, depth) {
+            (list || []).forEach(function(node) {
+                if (node.kind === 'created' || node.isDir) {
+                    out.push({node: node, depth: depth});
+                    walk(node.children, depth + 1);
+                }
+            });
+        })(queueTree, 0);
+        return out;
+    }
+
     function renderAssignGroupList() {
         let list = document.getElementById('assignGroupList');
         if (!list) return;
-        let currentNames = assignPaths.map(groupNameForPath);
-        let current = currentNames.length && currentNames.every(function(name) {
-            return groupPathKey(name) === groupPathKey(currentNames[0]);
-        }) ? currentNames[0] : '';
-        let rows = ['<button type="button" class="assign-row' +
-            (currentNames.length && currentNames.every(function(name) { return !name; }) ? ' is-active' : '') +
-            '" data-gid="0">' +
-            spriteIcon('ico-close') + '<span>بدون مجلد</span><span class="assign-count">في الوجهة</span></button>'];
-        groupRows().forEach(function(g) {
-            let active = current && groupPathKey(current) === groupPathKey(g.name);
+        // Where the rows currently live: all in one container, or mixed.
+        let homes = assignPaths.map(function(path) {
+            let node = findQueuePathNode(path);
+            let parent = node ? queueNodeParent(node) : null;
+            return parent ? parent.id : 0;
+        });
+        let home = homes.length && homes.every(function(id) { return id === homes[0]; }) ? homes[0] : -1;
+        let rows = ['<button type="button" class="assign-row' + (home === 0 ? ' is-active' : '') +
+            '" data-node-id="0">' +
+            spriteIcon('ico-close') + '<span>بدون مجلد — جذر الوجهة</span>' +
+            '<span class="assign-count">' + (home === 0 ? 'الحالي' : '') + '</span></button>'];
+        queueContainers().forEach(function(entry) {
+            let node = entry.node;
+            let active = home === node.id;
+            let indent = entry.depth ? ' style="padding-inline-start:' + (10 + entry.depth * 16) + 'px"' : '';
             rows.push('<button type="button" class="assign-row' + (active ? ' is-active' : '') +
-                '" data-gid="' + g.id + '">' + spriteIcon('ico-folder') +
-                '<span class="truncate-text">' + groupBreadcrumbHtml(g.name) + '</span>' +
-                '<span class="assign-count">' + g.paths.length + '</span></button>');
+                '" data-node-id="' + node.id + '"' + indent + '>' +
+                spriteIcon(node.kind === 'created' ? 'ico-folder-plus' : 'ico-folder') +
+                '<span class="truncate-text">' + esc(queueNodeLabel(node)) +
+                    (node.kind === 'created' ? ' <span class="queue-created-dot inline"></span>' : '') +
+                '</span>' +
+                '<span class="assign-count">' + queueSubtreeCount(node) + '</span></button>');
         });
         list.innerHTML = rows.join('');
     }
 
-    function assignPathsToGroup(gid) {
+    // Moving one or many rows into a container: every path is findable in the
+    // tree, so this is just a series of moves, never a second order model.
+    function movePathsToNode(paths, containerNode) {
+        let wanted = Array.from(new Set(paths || [])).filter(function(path) {
+            return selectedPaths.has(path);
+        });
+        if (!wanted.length) return false;
+        let before = serializeQueueNodes(queueTree);
+        let filled = filledCreatedIds(queueTree);
+        let moved = 0;
+        wanted.forEach(function(path) {
+            let node = findQueuePathNode(path);
+            if (!node || (containerNode && node === containerNode)) return;
+            if (moveQueueNode(node, containerNode || null)) moved += 1;
+        });
+        if (!moved) return false;
+        dropEmptiedCreatedNodes(filled);
+        bulkSelectedPaths.clear();
+        renderGroupUI();
+        updateBulkSelectionControls();
+        showQueueUndo('نُقل ' + moved + ' عنصر إلى «' +
+            queueDropName(containerNode) + '».', function() {
+            queueTree = restoreQueueNodes(before);
+            renderGroupUI();
+        });
+        return true;
+    }
+
+    function assignPathsToGroup(nodeId) {
         if (!assignPaths.length) return;
-        if (movePathsToGroup(assignPaths, gid)) closeAssignGroup();
+        let node = Number(nodeId) ? findQueueNode(Number(nodeId)) : null;
+        if (movePathsToNode(assignPaths, node)) closeAssignGroup();
     }
 
     function createAssignGroup() {
@@ -5987,21 +6269,23 @@ HTML_TEMPLATE = """
         let input = document.getElementById('assignNewName');
         let name = ((input && input.value) || '').trim();
         let err = groupSegmentError(name);
+        if (!err) {
+            // The sheet only creates at the root, so the clash check is the root
+            // siblings' names (a created folder or a selected item).
+            err = queueTree.some(function(node) {
+                return queueNodeLabel(node).toLowerCase() === name.toLowerCase();
+            }) ? 'يوجد عنصر بنفس الاسم في جذر الوجهة' : '';
+        }
         if (err) {
             let box = document.getElementById('assignError');
             if (box) box.textContent = err;
             return;
         }
-        if (groupNameError(name, null)) {
-            let box = document.getElementById('assignError');
-            if (box) box.textContent = 'يوجد مجلد بنفس الاسم';
-            return;
-        }
-        let g = {id: nextGroupId++, name: name, paths: []};
-        copyGroups.push(g);
-        if (movePathsToGroup(assignPaths, g.id)) closeAssignGroup();
+        let created = makeCreatedNode(name);
+        queueTree.push(created);
+        if (movePathsToNode(assignPaths, created)) closeAssignGroup();
         else {
-            copyGroups = copyGroups.filter(function(group) { return group.id !== g.id; });
+            queueTree = queueTree.filter(function(node) { return node !== created; });
             renderGroupUI();
         }
     }
@@ -6023,7 +6307,7 @@ HTML_TEMPLATE = """
     }
 
     // The selected list owns every interaction of the queue: bulk actions, the
-    // copy-folder bands, the assignment chip, and both drag paths (HTML5 for a
+    // rows of the tree, the assignment chip, and both drag paths (HTML5 for a
     // mouse, long-press for a finger — HTML5 drag never fires on touch).
     let selectedListEl = document.getElementById('selectedList');
     if (selectedListEl) {
@@ -6034,25 +6318,24 @@ HTML_TEMPLATE = """
                     return bulkSelectedPaths.has(path);
                 });
                 if (action.getAttribute('data-bulk-act') === 'assign') openAssignGroup(paths);
-                else if (action.getAttribute('data-bulk-act') === 'clear') movePathsToGroup(paths, 0);
                 else if (action.getAttribute('data-bulk-act') === 'remove') removeBulkSelection(paths);
                 return;
             }
-            let bandAction = e.target.closest ? e.target.closest('[data-act]') : null;
-            if (bandAction && bandAction.closest('.queue-band')) {
-                let band = bandAction.closest('.queue-band');
-                let gid = Number(band.getAttribute('data-gid')) || 0;
-                let act = bandAction.getAttribute('data-act');
-                if (act === 'rename') startRenameGroup(gid);
-                else if (act === 'delete') deleteGroup(gid);
-                else if (act === 'rename-save') commitGroupRename();
-                else if (act === 'rename-cancel') cancelGroupRename();
+            let actEl = e.target.closest ? e.target.closest('#selectedList [data-act]') : null;
+            if (!actEl) return;
+            let row = actEl.closest('.queue-node[data-node-id]');
+            let id = row ? Number(row.getAttribute('data-node-id')) : 0;
+            let act = actEl.getAttribute('data-act');
+            if (act === 'assign') {
+                e.stopPropagation();
+                let node = findQueueNode(id);
+                if (node && node.kind === 'path') openAssignGroup([node.path]);
                 return;
             }
-            let chip = e.target.closest ? e.target.closest('.group-chip[data-path]') : null;
-            if (!chip) return;
-            e.stopPropagation();
-            openAssignGroup(chip.getAttribute('data-path'));
+            if (act === 'rename') startRenameGroup(id);
+            else if (act === 'delete') deleteQueueNode(id);
+            else if (act === 'rename-save') commitGroupRename();
+            else if (act === 'rename-cancel') cancelGroupRename();
         });
         selectedListEl.addEventListener('change', function(e) {
             let input = e.target;
@@ -6076,20 +6359,11 @@ HTML_TEMPLATE = """
         // ---- drag & drop with a mouse ------------------------------------
         selectedListEl.addEventListener('dragstart', function(e) {
             if (!e.dataTransfer) return;
-            // A row inside a band is still its own item: dragging it must move
-            // that file out, not the whole folder it happens to sit in.
-            let row = e.target.closest ? e.target.closest('.selected-row[data-path]') : null;
-            if (row) {
-                e.dataTransfer.setData('text/x-sdmp3-path', row.getAttribute('data-path'));
-                e.dataTransfer.effectAllowed = 'move';
-                row.classList.add('is-dragging');
-                return;
-            }
-            let band = e.target.closest ? e.target.closest('.queue-band[data-gid]') : null;
-            if (!band) return;
-            e.dataTransfer.setData('text/x-sdmp3-group', band.getAttribute('data-gid'));
+            let row = e.target.closest ? e.target.closest('.queue-node[data-node-id]') : null;
+            if (!row) return;
+            e.dataTransfer.setData('text/x-sdmp3-node', row.getAttribute('data-node-id'));
             e.dataTransfer.effectAllowed = 'move';
-            band.classList.add('is-dragging');
+            row.classList.add('is-dragging');
         });
         selectedListEl.addEventListener('dragend', function() {
             selectedListEl.querySelectorAll('.is-dragging').forEach(function(node) {
@@ -6112,11 +6386,9 @@ HTML_TEMPLATE = """
             let target = dropTargetFor(e.target, {x: e.clientX, y: e.clientY});
             if (!target) return;
             e.preventDefault();
-            let groupId = e.dataTransfer ? e.dataTransfer.getData('text/x-sdmp3-group') : '';
-            let path = e.dataTransfer ? e.dataTransfer.getData('text/x-sdmp3-path') : '';
+            let nodeId = e.dataTransfer ? e.dataTransfer.getData('text/x-sdmp3-node') : '';
             clearGroupDropTargets();
-            if (groupId) applyQueueDrop(target, {kind: 'group', value: Number(groupId)});
-            else if (path) applyQueueDrop(target, {kind: 'path', value: path});
+            if (nodeId) applyQueueDrop(target, {kind: 'node', value: Number(nodeId)});
         });
 
         // ---- drag & drop with a finger: long-press, then move the chip -----
@@ -6164,20 +6436,16 @@ HTML_TEMPLATE = """
         selectedListEl.addEventListener('pointerdown', function(e) {
             if (e.pointerType === 'mouse') return;
             if (e.target.closest && e.target.closest('button, input, label, a')) return;
-            // Row first: a member sits inside a band, and dragging it must carry
-            // the item, never the container around it.
-            let row = e.target.closest ? e.target.closest('.selected-row[data-path]') : null;
-            let band = row ? null : (e.target.closest ? e.target.closest('.queue-band[data-gid]') : null);
-            if (!band && !row) return;
-            let nameNode = band ? band.querySelector('.queue-band-name')
-                                : row.querySelector('.selected-row-name');
+            // The row *is* the node now, so a long-press lifts exactly what the
+            // eye sees — a container carries its whole subtree with it.
+            let row = e.target.closest ? e.target.closest('.queue-node[data-node-id]') : null;
+            if (!row) return;
+            let nameNode = row.querySelector('.selected-row-name');
             clearQueuePress();
             queuePress = {
                 pointerId: e.pointerId,
                 startX: e.clientX, startY: e.clientY, x: e.clientX, y: e.clientY,
-                payload: band
-                    ? {kind: 'group', value: Number(band.getAttribute('data-gid'))}
-                    : {kind: 'path', value: row.getAttribute('data-path')},
+                payload: {kind: 'node', value: Number(row.getAttribute('data-node-id'))},
                 label: ((nameNode && nameNode.textContent) || '').trim() || 'عنصر',
                 timer: setTimeout(startQueueTouchDrag, 260)
             };
@@ -6227,9 +6495,9 @@ HTML_TEMPLATE = """
     let assignListEl = document.getElementById('assignGroupList');
     if (assignListEl) {
         assignListEl.addEventListener('click', function(e) {
-            let btn = e.target.closest ? e.target.closest('button[data-gid]') : null;
+            let btn = e.target.closest ? e.target.closest('button[data-node-id]') : null;
             if (!btn) return;
-            assignPathsToGroup(Number(btn.getAttribute('data-gid')));
+            assignPathsToGroup(Number(btn.getAttribute('data-node-id')));
         });
     }
     let assignNewEl = document.getElementById('assignNewName');
@@ -6261,9 +6529,8 @@ HTML_TEMPLATE = """
                 search: searchScopePath,
                 paths: paths,
                 excludes: Array.from(excludedPaths),
-                groups: copyGroups.map(function(g) {
-                    return {name: g.name, paths: g.paths.slice()};
-                })
+                // The tree keeps the queue order and every created folder.
+                tree: serializeQueueNodes(queueTree)
             }));
         } catch (_e) {}
     }
@@ -6278,10 +6545,8 @@ HTML_TEMPLATE = """
         selectedPaths.delete(path);
         excludedPaths.delete(path);
         delete selectedSizes[path];
-        copyGroups.forEach(function(g) {
-            g.paths = g.paths.filter(function(p) { return p !== path; });
-        });
-        copyGroups = copyGroups.filter(function(g) { return g.paths.length > 0; });
+        // The next render prunes the tree, so a root that vanished cannot stay
+        // in the queue as a ghost.
     }
 
     function pruneMissingSelection() {
@@ -6316,19 +6581,12 @@ HTML_TEMPLATE = """
         (Array.isArray(state.excludes) ? state.excludes : []).forEach(function(p) {
             if (typeof p === 'string' && p.charAt(0) === '/') excludedPaths.add(p);
         });
-        if (Array.isArray(state.groups)) {
-            state.groups.forEach(function(saved) {
-                if (!saved || typeof saved.name !== 'string') return;
-                let name = groupPathParts(saved.name).join('/');
-                if (!name || groupNameError(name, null)) return;
-                let paths = (Array.isArray(saved.paths) ? saved.paths : [])
-                    .filter(function(p) { return selectedPaths.has(p); });
-                copyGroups.push({id: nextGroupId++, name: name, paths: paths});
-            });
-            // A nested group may have been restored without an explicit parent
-            // record (older saved state or a smart proposal). Keep its parent
-            // available for expansion, choosing, and adding sibling folders.
-            copyGroups.slice().forEach(function(group) { ensureGroupParents(group.name); });
+        // A newer state carries the tree itself; an older one carries `groups`,
+        // which converts to the same tree so nothing is lost on upgrade.
+        if (Array.isArray(state.tree)) {
+            queueTree = restoreQueueNodes(state.tree);
+        } else if (Array.isArray(state.groups)) {
+            queueTree = queueTreeFromLegacy(Array.from(selectedPaths.keys()), state.groups);
         }
         if (typeof state.source === 'string' && state.source) updateSourceRoot(state.source);
         if (typeof state.search === 'string' && state.search) setSearchScope(state.search, false);
@@ -6838,13 +7096,13 @@ HTML_TEMPLATE = """
     }
 
     function remapPathInGroups(oldPath, newPath) {
-        // A renamed folder stays in its group and keeps its size/checked state.
+        // A renamed folder keeps its place in the plan and its size/checked state.
         function remap(p) {
             if (p === oldPath) return newPath;
             if (p.startsWith(oldPath + '/')) return newPath + p.slice(oldPath.length);
             return p;
         }
-        copyGroups.forEach(function(g) { g.paths = g.paths.map(remap); });
+        queueTree = remapQueueNodes(queueTree, remap);
         let nextSizes = {};
         Object.keys(selectedSizes).forEach(function(p) { nextSizes[remap(p)] = selectedSizes[p]; });
         selectedSizes = nextSizes;
@@ -8140,182 +8398,35 @@ HTML_TEMPLATE = """
         return btn;
     }
 
-    // The arrows move a root **inside its own block**: a grouped item is ordered
-    // inside its copy folder (that array is what `startTransfer` sends), and an
-    // ungrouped root inside the queue Map. A root therefore never jumps into a
-    // folder by an arrow tap — assignment stays a deliberate action.
-    function blockOfPath(path) {
-        for (let i = 0; i < copyGroups.length; i++) {
-            if (copyGroups[i].paths.indexOf(path) !== -1) return {group: copyGroups[i]};
-        }
-        return {group: null};
-    }
-
-    function swapRootInList(list, path, delta) {
-        function isRoot(p) { return selectedPaths.get(p) || isZipRoot(p); }
-        let roots = list.filter(isRoot);
-        let at = roots.indexOf(path);
-        let to = at < 0 ? -1 : at + (delta < 0 ? -1 : 1);
-        if (at < 0 || to < 0 || to >= roots.length) return false;
-        let target = roots[to];
-        let ia = list.indexOf(path);
-        let ib = list.indexOf(target);
-        list[ia] = target;
-        list[ib] = path;
-        return true;
-    }
-
-    function moveRootInOrder(path, delta) {
-        let block = blockOfPath(path);
-        if (block.group) {
-            if (!swapRootInList(block.group.paths, path, delta)) return;
-            renderGroupUI();
-            flashMovedRow(path);
-            return;
-        }
-        // Ungrouped roots are the ones the Map order sends as `paths`; a grouped
-        // root is planned by its folder, so its Map slot no longer matters.
-        let original = Array.from(selectedPaths.keys());
-        let loose = original.filter(function(p) { return !groupNameForPath(p); });
-        if (!swapRootInList(loose, path, delta)) return;
-        let looseSet = new Set(loose);
-        let cursor = 0;
-        let next = new Map();
-        original.forEach(function(p) {
-            if (looseSet.has(p)) {
-                next.set(loose[cursor], !!selectedPaths.get(loose[cursor]));
-                cursor += 1;
-            } else {
-                next.set(p, !!selectedPaths.get(p));
+    // ---- render the queue -------------------------------------------------
+    // The tree is the list: one node per row, children indented under their
+    // container, in exactly the order the worker will receive. Nothing is
+    // grouped or re-sorted here, so what the user sees is the copy order.
+    function renderQueueNodes(nodes, depth, out, orderPositions) {
+        orderPositions = orderPositions || queueOrderPositions();
+        nodes.forEach(function(node) {
+            let isContainer = node.kind === 'created' || !!node.isDir;
+            out.appendChild(queueNodeRow(node, depth, orderPositions[node.id] || null));
+            if (!isContainer) return;
+            let open = node.kind === 'created'
+                ? !queueCollapsed.has(node.id)
+                : selectedBrowseExpanded.has(node.path);
+            if (!open) return;
+            if (node.kind === 'created') {
+                let wrap = queueEl('div', 'queue-children queue-depth-' + Math.min(depth + 1, 3));
+                if ((node.children || []).length) {
+                    renderQueueNodes(node.children, depth + 1, wrap, orderPositions);
+                } else {
+                    wrap.appendChild(queueEl('div', 'queue-empty-hint',
+                        'مجلد فارغ — اسحب عناصر إلى هنا، وسيُنشأ على الوجهة.'));
+                }
+                out.appendChild(wrap);
+                return;
             }
+            // A selected source folder shows its real contents read-only: that is
+            // how an element inside it can be excluded from the copy.
+            out.appendChild(renderSelectedBrowseBranch(node.path, depth + 1));
         });
-        selectedPaths = next;
-        renderSelectedRows();
-        flashMovedRow(path);
-        scheduleUiSave();
-    }
-
-    // The row is rebuilt after every move, so the flash is applied to the new
-    // node. `behavior:'auto'` is instant on purpose: a smooth scroll fights the
-    // phone keyboard and a long list.
-    function flashMovedRow(path) {
-        let list = document.getElementById('selectedList');
-        if (!list) return;
-        let row = Array.prototype.slice.call(list.querySelectorAll('.selected-row'))
-            .filter(function(el) { return el.getAttribute('data-path') === path; })[0];
-        if (!row) return;
-        row.classList.add('is-moved');
-        try { row.scrollIntoView({ block: 'nearest', behavior: 'auto' }); } catch (_e) {}
-    }
-
-    // A row is built with DOM nodes: a track named `01 "live".mp3` must not be
-    // able to break out of an attribute or inject markup.
-    function queueRow(path, opts) {
-        opts = opts || {};
-        let isDir = !!selectedPaths.get(path);
-        let itemName = path.split('/').filter(Boolean).pop() || path;
-        let isRoot = isDir || isZipRoot(path);
-
-        let row = document.createElement('div');
-        row.className = 'selected-row' + (opts.member ? ' is-member' : '');
-        row.setAttribute('data-path', path);
-        row.draggable = true;
-
-        // Copy order sits at the row's far edge (first child in RTL), before
-        // the row checkbox: the queue is the first thing the eye meets.
-        if (isRoot) {
-            let idx = opts.roots && opts.roots.map.has(path) ? opts.roots.map.get(path) : 0;
-            let count = opts.roots ? opts.roots.count : 1;
-            let ctl = document.createElement('div');
-            ctl.className = 'order-ctl';
-            ctl.appendChild(orderButton('ico-arrow-up',
-                'تقديم «' + itemName + '» في ترتيب النسخ',
-                idx === 0, function() { moveRootInOrder(path, -1); }));
-            ctl.appendChild(orderButton('ico-arrow-down',
-                'تأخير «' + itemName + '» في ترتيب النسخ',
-                idx === count - 1, function() { moveRootInOrder(path, 1); }));
-            row.appendChild(ctl);
-        } else {
-            // Same slot, empty: a plain file cannot move, but its name has to
-            // start on the same vertical line as every folder's.
-            let slot = queueEl('span', 'order-slot');
-            slot.setAttribute('aria-hidden', 'true');
-            row.appendChild(slot);
-        }
-
-        let selectCheck = document.createElement('input');
-        selectCheck.type = 'checkbox';
-        selectCheck.className = 'selected-row-check bulk-item-check';
-        selectCheck.setAttribute('data-path', path);
-        selectCheck.setAttribute('aria-label', 'تحديد ' + itemName);
-        selectCheck.checked = bulkSelectedPaths.has(path);
-        row.appendChild(selectCheck);
-
-        if (isDir) {
-            let expanded = selectedBrowseExpanded.has(path);
-            let browseToggle = document.createElement('button');
-            browseToggle.type = 'button';
-            browseToggle.className = 'selected-browse-toggle root' + (expanded ? ' open' : '');
-            browseToggle.setAttribute('aria-expanded', expanded ? 'true' : 'false');
-            browseToggle.setAttribute('aria-label',
-                (expanded ? 'طي' : 'فتح') + ' محتويات ' + itemName);
-            browseToggle.title = expanded ? 'طي محتويات المجلد' : 'فتح محتويات المجلد لاستثناء عناصر';
-            browseToggle.innerHTML = spriteIcon('ico-chevron-right');
-            browseToggle.onclick = function() { toggleSelectedBrowse(path); };
-            row.appendChild(browseToggle);
-        } else {
-            let slot = queueEl('span', 'selected-row-chevron-slot');
-            slot.setAttribute('aria-hidden', 'true');
-            row.appendChild(slot);
-        }
-
-        let iconEl = queueEl('span', 'selected-row-icon');
-        iconEl.innerHTML = isDir ? iconDir : fileIcon(itemName);
-        row.appendChild(iconEl);
-
-        let nameEl = queueEl('div', 'truncate-text selected-row-name', itemName);
-        nameEl.title = path;
-        row.appendChild(nameEl);
-
-        // Inside a copy folder the container already says where the row goes, so
-        // the chip would only repeat it. An ungrouped row keeps the dashed chip
-        // as its assignment shortcut (the touch path next to drag & drop).
-        if (!opts.member) {
-            let gname = groupNameForPath(path);
-            let chip = document.createElement('button');
-            chip.type = 'button';
-            chip.className = 'group-chip' + (gname ? '' : ' none');
-            chip.setAttribute('data-path', path);
-            chip.setAttribute('data-act', 'assign');
-            chip.title = gname
-                ? 'داخل «' + groupPathParts(gname).join(' › ') + '» — اضغط للتغيير'
-                : 'إسناد إلى مجلد';
-            chip.setAttribute('aria-label', gname
-                ? 'داخل مجلد ' + groupPathParts(gname).join(' ')
-                : 'إسناد إلى مجلد');
-            chip.innerHTML = spriteIcon('ico-folder');
-            if (gname) {
-                let chipLabel = document.createElement('span');
-                chipLabel.textContent = groupPathParts(gname).join(' › ');
-                chip.appendChild(chipLabel);
-            }
-            row.appendChild(chip);
-        }
-
-        let sizeEl = queueEl('span', 'selected-row-size');
-        let info = selectedSizes[path];
-        sizeEl.textContent = info ? info.formatted : '...';
-        row.appendChild(sizeEl);
-
-        let removeBtn = queueEl('button', 'selected-remove');
-        removeBtn.type = 'button';
-        removeBtn.setAttribute('aria-label', 'إزالة «' + itemName + '»');
-        removeBtn.title = 'إزالة من العناصر المحددة';
-        removeBtn.innerHTML = spriteIcon('ico-remove');
-        removeBtn.onclick = function() { unselectFromModal(path); };
-        row.appendChild(removeBtn);
-
-        return row;
     }
 
     function renderSelectedRows() {
@@ -8325,90 +8436,57 @@ HTML_TEMPLATE = """
         let keepScroll = list.scrollTop;
         list.innerHTML = '';
         if (!pathsArray.length) bulkSelectedPaths.clear();
+        syncQueueTreeWithSelection();
 
         // ---- bulk bar: the batch controls for the rows that exist ----------
         if (pathsArray.length) {
-        let bulkBar = document.createElement('div');
-        bulkBar.className = 'bulk-assign-bar';
-        let allLabel = document.createElement('label');
-        allLabel.className = 'bulk-select-all';
-        let allCheck = document.createElement('input');
-        allCheck.type = 'checkbox';
-        allCheck.id = 'bulkSelectAll';
-        allCheck.setAttribute('aria-label', 'تحديد كل الملفات والمجلدات');
-        let allText = document.createElement('span');
-        allText.textContent = 'تحديد الكل';
-        let count = document.createElement('span');
-        count.className = 'bulk-count';
-        count.textContent = '0 محدد';
-        allLabel.appendChild(allCheck);
-        allLabel.appendChild(allText);
-        allLabel.appendChild(count);
-        let assignButton = document.createElement('button');
-        assignButton.type = 'button';
-        assignButton.className = 'bulk-icon is-accent';
-        assignButton.setAttribute('data-bulk-act', 'assign');
-        assignButton.setAttribute('aria-label', 'إسناد المحدد إلى مجلد نسخ');
-        assignButton.title = 'إسناد المحدد إلى مجلد نسخ';
-        assignButton.innerHTML = spriteIcon('ico-folder-in');
-        let clearButton = document.createElement('button');
-        clearButton.type = 'button';
-        clearButton.className = 'bulk-icon is-sand';
-        clearButton.setAttribute('data-bulk-act', 'clear');
-        clearButton.setAttribute('aria-label', 'إخراج المحدد من مجلده إلى جذر الوجهة');
-        clearButton.title = 'إخراج المحدد من مجلده إلى جذر الوجهة';
-        clearButton.innerHTML = spriteIcon('ico-folder-out');
-        let removeButton = document.createElement('button');
-        removeButton.type = 'button';
-        removeButton.className = 'bulk-remove';
-        removeButton.setAttribute('data-bulk-act', 'remove');
-        removeButton.setAttribute('aria-label', 'إزالة المحدد من قائمة النسخ');
-        removeButton.title = 'إزالة المحدد من قائمة النسخ';
-        removeButton.innerHTML = spriteIcon('ico-remove');
-        bulkBar.appendChild(allLabel);
-        bulkBar.appendChild(assignButton);
-        bulkBar.appendChild(clearButton);
-        bulkBar.appendChild(removeButton);
-        list.appendChild(bulkBar);
+            let bulkBar = document.createElement('div');
+            bulkBar.className = 'bulk-assign-bar';
+            let allLabel = document.createElement('label');
+            allLabel.className = 'bulk-select-all';
+            let allCheck = document.createElement('input');
+            allCheck.type = 'checkbox';
+            allCheck.id = 'bulkSelectAll';
+            allCheck.setAttribute('aria-label', 'تحديد كل الملفات والمجلدات');
+            let allText = document.createElement('span');
+            allText.textContent = 'تحديد الكل';
+            let count = document.createElement('span');
+            count.className = 'bulk-count';
+            count.textContent = '0 محدد';
+            allLabel.appendChild(allCheck);
+            allLabel.appendChild(allText);
+            allLabel.appendChild(count);
+            // One move button, not two: «نقل إلى…» opens the same sheet the row
+            // chip opens, and that sheet starts with «بدون مجلد» for the root.
+            let moveButton = document.createElement('button');
+            moveButton.type = 'button';
+            moveButton.className = 'bulk-move';
+            moveButton.setAttribute('data-bulk-act', 'assign');
+            moveButton.setAttribute('aria-label', 'نقل المحدد إلى مجلد');
+            moveButton.title = 'نقل المحدد إلى مجلد';
+            moveButton.innerHTML = spriteIcon('ico-folder-in') +
+                '<span>نقل إلى…</span>';
+            let removeButton = document.createElement('button');
+            removeButton.type = 'button';
+            removeButton.className = 'bulk-remove';
+            removeButton.setAttribute('data-bulk-act', 'remove');
+            removeButton.setAttribute('aria-label', 'إزالة المحدد من قائمة النسخ');
+            removeButton.title = 'إزالة المحدد من قائمة النسخ';
+            removeButton.innerHTML = spriteIcon('ico-remove');
+            bulkBar.appendChild(allLabel);
+            bulkBar.appendChild(moveButton);
+            bulkBar.appendChild(removeButton);
+            list.appendChild(bulkBar);
         }
 
-        // ---- the queue itself: folders first, then what has no folder -------
-        let orderPositions = groupOrderPositions();
-        queueBlocks().forEach(function(block) {
-            if (!block.group) {
-                if (!block.paths.length) return;
-                list.appendChild(queueLooseHead(block.paths));
-                let looseRoots = blockRootPositions(block.paths);
-                block.paths.forEach(function(path) {
-                    list.appendChild(queueRow(path, {member: false, roots: looseRoots}));
-                    if (selectedPaths.get(path) && selectedBrowseExpanded.has(path)) {
-                        list.appendChild(renderSelectedBrowseBranch(path, 1));
-                    }
-                });
-                return;
-            }
-            list.appendChild(queueBand(block.group, orderPositions[block.group.id] || null));
-            if (!block.paths.length) {
-                list.appendChild(queueEmptyHint(block.group));
-                return;
-            }
-            let depth = Math.min(groupPathParts(block.group.name).length, 3);
-            let wrap = queueEl('div', 'queue-members queue-depth-' + depth);
-            let roots = blockRootPositions(block.paths);
-            block.paths.forEach(function(path) {
-                wrap.appendChild(queueRow(path, {member: true, roots: roots}));
-                if (selectedPaths.get(path) && selectedBrowseExpanded.has(path)) {
-                    wrap.appendChild(renderSelectedBrowseBranch(path, 1));
-                }
-            });
-            list.appendChild(wrap);
-        });
+        // ---- the queue itself: one tree, one order -------------------------
+        renderQueueNodes(queueTree, 0, list, queueOrderPositions());
 
-        // A folder can exist with nothing assigned to it, so the empty selection
-        // is a note at the end of the queue instead of a replacement for it.
+        // A folder can exist with nothing inside it, so an empty selection is a
+        // note at the end of the queue instead of a replacement for it.
         if (!pathsArray.length) {
             list.appendChild(queueEl('div', 'queue-empty-selection',
-                'لا توجد عناصر محددة — اختر ملفات أو مجلدات من المتصفح، أو اسحب عناصر إلى أحد المجلدات.'));
+                'لا توجد عناصر محددة — اختر ملفات أو مجلدات من المتصفح، أو أنشئ مجلداً ثم اسحب إليه.'));
         }
 
         if (excludedPaths.size > 0) {
@@ -8446,22 +8524,37 @@ HTML_TEMPLATE = """
     let bulkUndoTimer = 0;
     let queueUndoAction = null;
 
+    // A snapshot of the whole plan: undoing a removal has to bring back the
+    // exact tree (a removed container's children stepped up one level, and
+    // rebuild them by hand would lose where they were).
+    function selectionSnapshot() {
+        return {
+            tree: serializeQueueNodes(queueTree),
+            selected: Array.from(selectedPaths.entries()),
+        };
+    }
+
+    function restoreSelectionSnapshot(snapshot) {
+        if (!snapshot) return;
+        selectedPaths = new Map(snapshot.selected.map(function(entry) {
+            return [entry[0], !!entry[1]];
+        }));
+        queueTree = restoreQueueNodes(snapshot.tree);
+        refreshCheckboxStates();
+        updateSelectedTotal(Array.from(selectedPaths.keys()));
+        renderGroupUI();
+    }
+
     function removeBulkSelection(paths) {
-        let keys = Array.from(selectedPaths.keys());
-        let removed = [];
-        (paths || []).forEach(function(path) {
-            if (!selectedPaths.has(path)) return;
-            removed.push({path: path, isDir: !!selectedPaths.get(path),
-                          group: groupNameForPath(path) || '',
-                          index: keys.indexOf(path)});
-        });
-        if (!removed.length) return;
+        let wanted = (paths || []).filter(function(path) { return selectedPaths.has(path); });
+        if (!wanted.length) return;
+        let before = selectionSnapshot();
         bulkSelectedPaths.clear();
-        dropFromSelection(removed.map(function(item) { return item.path; }));
-        let text = removed.length === 1
+        dropFromSelection(wanted);
+        let text = wanted.length === 1
             ? 'أُزيل عنصر واحد من قائمة النسخ.'
-            : 'أُزيل ' + removed.length + ' عناصر من قائمة النسخ.';
-        showQueueUndo(text, function() { restoreBulkRemoval(removed); });
+            : 'أُزيل ' + wanted.length + ' عناصر من قائمة النسخ.';
+        showQueueUndo(text, function() { restoreSelectionSnapshot(before); });
     }
 
     function showQueueUndo(text, action) {
@@ -8493,35 +8586,6 @@ HTML_TEMPLATE = """
         if (box) { box.style.display = 'none'; box.innerHTML = ''; }
     }
 
-    function restoreBulkRemoval(removed) {
-        if (!removed || !removed.length) return;
-        removed.forEach(function(item) {
-            includePath(item.path, item.isDir);
-            if (!item.group) return;
-            let group = copyGroups.find(function(g) {
-                return groupPathKey(g.name) === groupPathKey(item.group);
-            });
-            if (group && group.paths.indexOf(item.path) === -1) group.paths.push(item.path);
-        });
-        // Put every restored row back where it was: this list is the copy queue,
-        // so appending them would silently change the playback order.
-        let wanted = {};
-        removed.forEach(function(item) { wanted[item.path] = item.index; });
-        let current = Array.from(selectedPaths.keys()).filter(function(path) {
-            return wanted[path] === undefined;
-        });
-        removed.slice().sort(function(a, b) { return a.index - b.index; }).forEach(function(item) {
-            let at = Math.max(0, Math.min(item.index, current.length));
-            current.splice(at, 0, item.path);
-        });
-        let next = new Map();
-        current.forEach(function(path) { next.set(path, selectedPaths.get(path)); });
-        selectedPaths = next;
-        refreshCheckboxStates();
-        updateSelectedTotal(Array.from(selectedPaths.keys()));
-        renderGroupUI();
-    }
-
     function unselectFromModal(path) {
         dropFromSelection([path]);
     }
@@ -8529,14 +8593,10 @@ HTML_TEMPLATE = """
     // One row or thirty: the same path, so a bulk removal is a single re-render
     // and one undo entry instead of N list rebuilds.
     function dropFromSelection(paths) {
-        (paths || []).forEach(function(path) {
-            excludePath(path);
-            // A removed item must leave its group as well, or the copy would still
-            // try to place a folder that is no longer in the cart.
-            copyGroups.forEach(function(g) {
-                g.paths = g.paths.filter(function(p) { return p !== path; });
-            });
-        });
+        // `excludePath` removes the path from the selection; the tree is pruned
+        // by the next render, which is what lifts a removed folder's children
+        // one level instead of silently dropping them.
+        (paths || []).forEach(function(path) { excludePath(path); });
         refreshCheckboxStates();
         updateSelectedTotal(Array.from(selectedPaths.keys()));
         renderGroupUI();
@@ -8726,15 +8786,16 @@ HTML_TEMPLATE = """
     }
 
     function currentSavedOperationPayload(name) {
+        // The tree is the plan (order + created folders); the server checks that
+        // every selected path appears in it exactly once.
+        syncQueueTreeWithSelection();
         return {
             name: name || '',
             paths: Array.from(selectedPaths.entries()).map(function(entry) {
                 return {path: entry[0], is_dir: !!entry[1]};
             }),
             excludes: Array.from(excludedPaths),
-            groups: copyGroups.map(function(group) {
-                return {name: group.name, paths: group.paths.slice()};
-            })
+            tree: serializeQueueNodes(queueTree)
         };
     }
 
@@ -8744,9 +8805,7 @@ HTML_TEMPLATE = """
                 return {path: item.path, is_dir: !!item.is_dir};
             }).sort(function(a, b) { return a.path.localeCompare(b.path); }),
             excludes: (payload.excludes || []).slice().sort(),
-            groups: (payload.groups || []).map(function(group) {
-                return {name: group.name, paths: (group.paths || []).slice().sort()};
-            }).sort(function(a, b) { return a.name.localeCompare(b.name); })
+            tree: payload.tree || null
         });
     }
 
@@ -9199,10 +9258,18 @@ HTML_TEMPLATE = """
                 return path.startsWith(root === '/' ? '/' : root + '/');
             });
         }));
-        copyGroups = (operation.groups || []).map(function(group) {
-            return {id: nextGroupId++, name: group.name,
-                paths: (group.paths || []).filter(function(path) { return validSet.has(path); })};
-        });
+        // The saved tree is restored as it was; an old operation that only has
+        // `groups` converts into exactly the same shape.
+        syncQueueTreeWithSelection();
+        if (Array.isArray(operation.tree)) {
+            // A path that vanished from the disk is pruned by the next render,
+            // which lifts its plan children one level instead of losing them.
+            queueTree = restoreQueueNodes(operation.tree);
+        } else {
+            queueTree = queueTreeFromLegacy(validPaths.map(function(item) { return item.path; }),
+                                            operation.groups || []);
+        }
+        queueCollapsed.clear();
         bulkSelectedPaths.clear();
         selectedSizes = {};
         let sizes = (sizeData && sizeData.sizes) || {};
@@ -9252,26 +9319,19 @@ HTML_TEMPLATE = """
         let verifyContentEl = document.getElementById('verifyContentAfterCopy');
         let verifyContent = verifyContentEl ? verifyContentEl.checked : false;
 
-        // The list order is the copy order. A copy folder is a segment the
-        // worker plans on its own, so its member order is exactly the order
-        // shown under its band: the arrows edit that array, and it is sent as
-        // stored. The folders themselves travel in the same pre-order the list
-        // shows (parent before its nested children). Ungrouped roots keep the
-        // Map order.
-        let usedGroups = groupRows().filter(function(g) {
-            return g.paths.some(function(p) { return selectedPaths.has(p); });
-        });
+        // The tree IS the copy plan. `segments` is its pre-order walk: a created
+        // folder travels as `{dest: 'A/B', paths: []}` (the worker creates it
+        // even when empty) and a selected root as `{dest: 'A', paths: ['/src/B']}`
+        // — plan_transfer keeps the root's own basename, so it lands at A/B.
+        // Order is the order shown, never re-sorted here or on the server.
+        syncQueueTreeWithSelection();
+        let segments = queueSegments();
 
         let reqData = {
             dest: dest,
             paths: Array.from(selectedPaths.keys()),
             excludes: Array.from(excludedPaths),
-            groups: usedGroups.map(function(g) {
-                return {
-                    name: g.name,
-                    paths: g.paths.filter(function(p) { return selectedPaths.has(p); })
-                };
-            }),
+            segments: segments,
             verify: (verifyEl ? verifyEl.checked : true) || verifyContent,
             verify_content: verifyContent,
             confirm_merge: !!confirmMerge,
@@ -10733,8 +10793,11 @@ HTML_TEMPLATE = """
                     } else if (data.status === 'done' && data.time_taken) {
                         renderTransferReport(buildTransferReport(data));
                         // The parent folders belonged to the copy that just ran.
-                        if (data.action === 'copy' && copyGroups.length) {
-                            copyGroups = [];
+                        if (data.action === 'copy' && queueHasCreated()) {
+                            // The plan belonged to the copy that just ran: the
+                            // created folders go, their contents step up.
+                            queueTree = flattenCreatedNodes(queueTree);
+                            queueCollapsed.clear();
                             renderGroupUI();
                         }
                     } else if (data.status === 'cancelled' && data.time_taken) {
@@ -11432,6 +11495,72 @@ def api_settings():
     })
 
 
+def _validate_saved_tree(raw_tree, selected, depth=0):
+    """Validate the queue tree stored with a saved operation.
+
+    The tree is only the *order* and *containers* of an already validated
+    selection: every path must be one of ``paths``, exactly once. A folder the
+    user created is a legal FAT name and may not collide with a sibling.
+    """
+    if not isinstance(raw_tree, list):
+        return None, 'شجرة المجلدات غير صالحة'
+    if depth > PLAN_MAX_DEPTH:
+        return None, 'تداخل المجلدات أعمق من المسموح'
+
+    nodes = []
+    seen_names = set()
+    seen_paths = set()
+    for raw in raw_tree:
+        if not isinstance(raw, dict):
+            return None, 'شجرة المجلدات غير صالحة'
+        kind = raw.get('kind')
+        children, error = _validate_saved_tree(raw.get('children') or [], selected, depth + 1)
+        if error:
+            return None, error
+        if kind == 'path':
+            path = raw.get('path')
+            if not isinstance(path, str) or not path.startswith('/') or '\x00' in path:
+                return None, 'مسار داخل شجرة المجلدات غير صالح'
+            path = os.path.normpath(path)
+            if path not in selected:
+                return None, 'العنصر داخل الشجرة ليس ضمن التحديد'
+            if path in seen_paths:
+                return None, 'العنصر مكرر داخل الشجرة'
+            seen_paths.add(path)
+            nodes.append({'kind': 'path', 'path': path, 'children': children})
+        elif kind == 'created':
+            name, error = validate_group_name(raw.get('name') or '')
+            if error or not name:
+                return None, error or 'اسم المجلد المنشأ مطلوب'
+            key = name.casefold()
+            if key in seen_names:
+                return None, 'يوجد مجلدان بنفس الاسم في المستوى نفسه'
+            seen_names.add(key)
+            nodes.append({'kind': 'created', 'name': name, 'children': children})
+        else:
+            return None, 'نوع عنصر غير معروف في شجرة المجلدات'
+    return nodes, None
+
+
+def _saved_tree_paths(tree):
+    """Every selected path that appears in a saved queue tree."""
+    found = []
+    for node in tree or []:
+        if node.get('kind') == 'path':
+            found.append(node['path'])
+        found.extend(_saved_tree_paths(node.get('children')))
+    return found
+
+
+def _saved_tree_created_count(tree):
+    count = 0
+    for node in tree or []:
+        if node.get('kind') == 'created':
+            count += 1
+        count += _saved_tree_created_count(node.get('children'))
+    return count
+
+
 def _saved_operation_payload(body):
     """Validate the saved source selection and its copy-group assignment."""
     if not isinstance(body, dict):
@@ -11520,21 +11649,35 @@ def _saved_operation_payload(body):
             clean_group_paths.append(path)
         groups.append({'name': name_value, 'paths': clean_group_paths})
 
+    # New operations also carry the queue tree (order + created containers).
+    # It is optional so an operation saved by an older page still validates.
+    tree = None
+    raw_tree = body.get('tree')
+    if raw_tree is not None:
+        tree, error = _validate_saved_tree(raw_tree, selected)
+        if error:
+            return None, error
+        if set(_saved_tree_paths(tree)) != set(selected):
+            return None, 'كل عنصر محدد يجب أن يظهر مرة واحدة في شجرة المجلدات'
+
     return {
         'name': name,
         'paths': paths,
         'excludes': excludes,
         'groups': groups,
+        'tree': tree,
     }, None
 
 
 def _saved_operation_summary(operation):
+    tree = operation.get('tree')
     return {
         'id': operation['id'],
         'name': operation['name'],
         'item_count': len(operation['paths']),
         'excluded_count': len(operation['excludes']),
-        'group_count': len(operation['groups']),
+        'group_count': (_saved_tree_created_count(tree) if tree is not None
+                        else len(operation['groups'])),
         'updated': operation['updated'],
     }
 
@@ -12453,6 +12596,122 @@ def parse_spoof_date(date_str):
     try: return int(datetime.datetime.strptime(date_str, "%Y-%m-%dT%H:%M").timestamp())
     except: return None
 
+def _segment_plan_response(segments, paths, dest, data):
+    """Refuse or confirm a queue-tree plan before a single byte is written.
+
+    Returns a JSON payload when the request must stop (error or a merge
+    confirmation) and ``None`` when the copy may start.
+    """
+    archives = selected_archives(paths)
+    archive_set = set(archives)
+    chain_cache = {}
+    existing = []
+    for rel, seg_paths in segments:
+        chain = group_dir_chain(dest, rel) if rel else []
+        chain_cache[rel] = chain
+        for dir_path in chain:
+            if os.path.exists(dir_path) and not os.path.isdir(dir_path):
+                return {'error': 'يوجد ملف بنفس اسم المجلد «{}» — اختر اسماً آخر'.format(
+                    os.path.basename(dir_path))}
+        # A folder the user created in the queue is a merge when it already
+        # exists. A selected source folder keeps today's silent merge.
+        if rel and not seg_paths and chain and os.path.exists(chain[-1]):
+            existing.append(rel)
+        if not seg_paths:
+            continue
+        target = chain[-1] if chain else dest
+        if dest_inside_source(seg_paths, target):
+            return {'error': 'لا يمكن النسخ إلى مجلد داخل المصدر: ' + target}
+        plain = [p for p in seg_paths if p not in archive_set]
+        if plain and copy_targets_source(plain, target):
+            return {'error': 'الوجهة هي مجلد المصدر نفسه — اختر مجلداً جديداً داخلها بدل اختيارها هي'}
+
+    existing = list(dict.fromkeys(existing))
+    if existing and not data.get('confirm_merge'):
+        detail = ('مجلد «{}» موجود بالفعل'.format(existing[0]) if len(existing) == 1
+                  else 'المجلدات التالية موجودة بالفعل: {}'.format(
+                      '، '.join('«{}»'.format(n) for n in existing)))
+        return {
+            'needs_group_confirm': True,
+            'groups': existing,
+            'error': (detail + '. سيتم دمج العناصر داخلها، واستبدال أي ملف بنفس '
+                      'الاسم. هل تريد المتابعة؟')
+        }
+
+    owner = {os.path.normpath(p): rel for rel, ps in segments for p in ps}
+    zip_targets = {}
+    existing_zips = []
+    for p in archives:
+        rel = owner.get(os.path.normpath(p), '')
+        chain = chain_cache.get(rel)
+        if chain is None:
+            chain = group_dir_chain(dest, rel) if rel else []
+        base = chain[-1] if chain else dest
+        target = os.path.join(base, zip_folder_name(p))
+        key = os.path.normpath(target).casefold()
+        other = zip_targets.get(key)
+        if other is not None:
+            return {'error': 'أرشيفان بنفس الاسم «{}» سيفكّان في مجلد واحد — '
+                              'أعد تسمية أحدهما'.format(os.path.basename(target))}
+        zip_targets[key] = p
+        if os.path.exists(target) and not os.path.isdir(target):
+            return {'error': 'يوجد ملف باسم «{}» في الوجهة — '
+                              'أعد تسمية الأرشيف أو أخرجه'.format(
+                                  os.path.basename(target))}
+        if os.path.isdir(target):
+            existing_zips.append(os.path.basename(target))
+    if existing_zips and not data.get('confirm_extract'):
+        unique_zips = list(dict.fromkeys(existing_zips))
+        detail = ('مجلد «{}» موجود بالفعل'.format(unique_zips[0]) if len(unique_zips) == 1
+                  else 'المجلدات التالية موجودة بالفعل: {}'.format(
+                      '، '.join('«{}»'.format(n) for n in unique_zips)))
+        return {
+            'needs_extract_confirm': True,
+            'folders': unique_zips,
+            'error': (detail + '. سيتم فك الأرشيف داخله ودمج ملفاته، واستبدال أي '
+                      'ملف بنفس الاسم. هل تريد المتابعة؟')
+        }
+    return None
+
+
+def _start_tree_transfer(data, paths, dest):
+    """Start a copy from the ordered queue tree (``segments``)."""
+    segments, error = prepare_copy_segments(
+        data.get('segments'), paths, name_for_path=plan_entry_name)
+    if error:
+        return jsonify({'error': error})
+
+    # A card can be mounted but dead. Check it now (with a timeout) so the user
+    # gets "الكارت لا يستجيب" instead of a transfer that freezes at 0%.
+    problem = check_destination(dest)
+    if problem:
+        return jsonify({'error': problem})
+
+    response = _segment_plan_response(segments, paths, dest, data)
+    if response:
+        return jsonify(response)
+
+    verify_content = bool(data.get('verify_content', False))
+    verify = bool(data.get('verify', True)) or verify_content
+    verify_mode = 'content' if verify_content else ('size' if verify else 'off')
+    global ACTIVE_THREAD
+    with transfer_lock:
+        busy = busy_worker_reason('هناك عملية قيد التشغيل بالفعل', 'copy')
+        if busy:
+            return jsonify({'error': busy})
+        reset_state(status='copying', action='copy', start_time=time.time(),
+                    phase='planning', verify_mode=verify_mode,
+                    verify_content=verify_content, flush_warning='')
+        ACTIVE_THREAD = threading.Thread(
+            target=copy_thread_task,
+            args=(paths, dest, set(p for p in data.get('excludes', []) if p),
+                  [], verify, verify_content, bool(data.get('resume'))),
+            kwargs={'segments': segments},
+            daemon=True)
+        ACTIVE_THREAD.start()
+    return jsonify({'success': True})
+
+
 @app.route('/transfer/start', methods=['POST'])
 def start_transfer():
     data = request.json or {}
@@ -12476,6 +12735,14 @@ def start_transfer():
     if groups_error: return jsonify({'error': groups_error})
 
     dest = os.path.normpath(dest)
+
+    # The selected-items window now sends one ordered destination tree
+    # (`segments`) instead of `groups` + ungrouped roots. It is a superset of
+    # the old shape -- a created folder is a segment with no roots -- so the
+    # legacy branch below stays byte-for-byte for an old page.
+    if data.get('segments') is not None:
+        return _start_tree_transfer(data, paths, dest)
+
     group_names = [name for name, _ in groups]
     assigned_norm = {os.path.normpath(p) for _name, gpaths in groups for p in gpaths}
     ungrouped = [p for p in paths if os.path.normpath(p) not in assigned_norm]

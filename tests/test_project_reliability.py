@@ -1253,13 +1253,15 @@ class PageControlsTests(unittest.TestCase):
         # is what moves it away from the sort group (the far left in RTL).
         self.assertIn('.browser-sort .select-all-btn { margin-inline-start:auto;', self.html)
 
-    def test_selected_list_orders_folders_with_two_arrows(self):
-        # The selected-items list *is* the copy queue; a root moves one step per
-        # tap because HTML5 drag & drop never fires on a touch screen. A selected
-        # .zip is a root too: it becomes a folder when it is unpacked.
-        self.assertIn('function moveRootInOrder(path, delta)', self.html)
+    def test_every_tree_row_is_ordered_among_its_siblings(self):
+        # The selected-items list *is* the copy queue, and it is one tree: the
+        # arrows move any row among its own siblings, so the shown order is the
+        # order the worker receives. A selected .zip is a root too.
+        self.assertIn('function moveQueueNodeInOrder(id, delta)', self.html)
+        self.assertIn('function queueNodeIsOrderable(node)', self.html)
+        self.assertIn('return node.kind === \'created\' || !!node.isDir || isZipRoot(node.path);',
+                      self.html)
         self.assertIn('function isZipRoot(name)', self.html)
-        self.assertIn('let isRoot = isDir || isZipRoot(path);', self.html)
         self.assertIn('function orderButton(iconId, label, disabled, onClick)', self.html)
         self.assertIn('id="ico-arrow-up"', self.html)
         self.assertIn('id="ico-arrow-down"', self.html)
@@ -1290,56 +1292,62 @@ class PageControlsTests(unittest.TestCase):
 
     def test_bulk_bar_can_remove_the_ticked_rows_with_undo(self):
         # One tap removes the ticked rows; the undo line keeps the mistake
-        # reversible without a confirm dialog between the user and the action.
+        # reversible without a confirm dialog. Undo restores the whole plan
+        # snapshot, so a removed container's children return to their level.
         self.assertIn("data-bulk-act', 'remove'", self.html)
         self.assertIn('function removeBulkSelection(paths)', self.html)
         self.assertIn('function showQueueUndo(text, action)', self.html)
         self.assertIn('id="bulkUndo"', self.html)
-        self.assertIn('showQueueUndo(text, function() { restoreBulkRemoval(removed); });', self.html)
-        self.assertIn('wanted[item.path] = item.index;', self.html)
+        self.assertIn('showQueueUndo(text, function() { restoreSelectionSnapshot(before); });',
+                      self.html)
+        self.assertIn('function selectionSnapshot()', self.html)
+        self.assertIn('function restoreSelectionSnapshot(snapshot)', self.html)
 
-    def test_unassigned_row_chip_is_an_icon_without_the_word(self):
-        # «بدون مجلد» on every row was noise: the dashed chip says it by shape.
+    def test_every_row_chip_is_an_icon_without_the_word(self):
+        # «بدون مجلد» on every row was noise: the dashed chip says it by shape,
+        # and with one tree a member needs its way out at any depth.
         self.assertIn("chip.innerHTML = spriteIcon('ico-folder');", self.html)
-        self.assertIn('if (gname) {', self.html)
+        self.assertIn("chip.setAttribute('data-act', 'assign');", self.html)
         self.assertNotIn(": 'بدون مجلد';", self.html)
 
-    def test_copy_folders_can_be_ordered_like_the_queue(self):
-        # Group folders are copy segments too, planned in the order received, so
-        # the list they are shown in is their order. Nesting is allowed now, so
-        # the arrows move a folder among its own siblings at any depth.
-        self.assertIn('function moveGroupInOrder(gid, delta)', self.html)
-        self.assertIn('function groupParentKey(name)', self.html)
-        self.assertIn('copyGroups = groupRows();', self.html)
-        self.assertIn('moveGroupInOrder(group.id, -1)', self.html)
-        self.assertIn("'queue-band'", self.html)
+    def test_created_folders_are_ordered_like_the_queue(self):
+        # A created folder is a node like any other: the same arrows move it
+        # among its siblings, and the children order it shows is the order sent.
+        self.assertIn('function moveQueueNodeInOrder(id, delta)', self.html)
+        self.assertIn('let movable = loc.array.filter(queueNodeIsOrderable);', self.html)
+        self.assertIn('loc.array[loc.index] = other;', self.html)
+        self.assertIn("let row = queueEl('div', 'queue-node selected-row' +", self.html)
 
-    def test_copy_folders_are_bands_inside_the_selected_list(self):
-        # A copy folder is a container row *inside* the queue, not a second
-        # panel that eats a third of the window before the first file.
-        self.assertIn("queueEl('div', 'queue-band')", self.html)
-        self.assertIn("queueEl('div', 'queue-members queue-depth-' + depth)", self.html)
-        self.assertIn('function queueBlocks()', self.html)
-        self.assertIn('function groupSizeBytes(group)', self.html)
-        self.assertIn('queue-band-count', self.html)
+    def test_the_queue_is_one_destination_tree(self):
+        # Created folders and selected folders are the same row/node; only the
+        # dot says the folder was made here. No band, no separate panel.
+        self.assertIn('function queueNodeRow(node, depth, orderPos)', self.html)
+        self.assertIn('function renderQueueNodes(nodes, depth, out, orderPositions)', self.html)
+        self.assertIn("queueEl('div', 'queue-children queue-depth-' + Math.min(depth + 1, 3))",
+                      self.html)
+        self.assertIn("queueEl('span', 'queue-created-dot')", self.html)
+        self.assertIn('function queueSegments()', self.html)
+        self.assertIn('function queueTreeFromLegacy(paths, groups)', self.html)
         self.assertNotIn('id="groupTree"', self.html)
         self.assertNotIn('id="groupSectionToggle"', self.html)
         self.assertNotIn('data-act="child"', self.html)
         self.assertNotIn('data-act="move"', self.html)
         self.assertNotIn('groupParentModal', self.html)
+        # The old coloured band is gone for good.
+        self.assertNotIn("queueEl('div', 'queue-band')", self.html)
+        self.assertNotIn('.queue-band {', self.html)
 
-    def test_copy_folder_dropped_on_another_nests_in_the_plan_only(self):
-        # Dropping a folder on a folder makes it a nested folder ("A/B") in the
-        # copy plan — never on the source. Dropping it on the empty surface
-        # takes it back to the destination root. Both stay reversible.
-        self.assertIn('function nestGroups(sourceGid, targetGid)', self.html)
-        self.assertIn('function unnestGroup(gid)', self.html)
-        self.assertIn('window.SDMP3GroupOps.moveGroup(copyGroups, source.id, target.id)', self.html)
-        self.assertIn('window.SDMP3GroupOps.moveGroup(copyGroups, source.id, null)', self.html)
+    def test_dropping_a_row_on_a_folder_nests_in_the_plan_only(self):
+        # Dropping a node on a container makes it a child in the plan; dropping
+        # it on the empty surface returns it to the destination root. Cycles,
+        # duplicate sibling names and the source tree are all respected.
+        self.assertIn('function dropNodeInto(node, container)', self.html)
+        self.assertIn('function queueDropError(node, container)', self.html)
+        self.assertIn('if (node.id === container.id) return', self.html)
+        self.assertIn('if (queueDescendantIds(node).has(container.id)) {', self.html)
         self.assertIn('function applyQueueDrop(target, payload)', self.html)
-        self.assertIn('copyGroups = snapshot;', self.html)
-        self.assertIn('المصدر لم يُلمس، والتغيير على خطة النسخ فقط', self.html)
         self.assertIn('root: true', self.html)
+        self.assertIn('المصدر لم يُلمس، والتغيير على خطة النسخ فقط', self.html)
 
     def test_an_empty_copy_folder_stays_visible(self):
         # A folder exists before it has items; the window must not replace the
@@ -1350,18 +1358,24 @@ class PageControlsTests(unittest.TestCase):
 
     def test_new_copy_folder_only_takes_the_ticked_rows(self):
         # Creating a folder never force-assigns the whole ungrouped selection.
-        self.assertIn('let ticked = Array.from(bulkSelectedPaths).filter', self.html)
-        self.assertNotIn("let targets = ticked.length ? ticked : Array.from(selectedPaths.keys()).filter", self.html)
+        self.assertIn('function startNewGroup()', self.html)
+        self.assertIn('let ticked = Array.from(bulkSelectedPaths).map(function(path) {', self.html)
+        self.assertNotIn('let targets = ticked.length ? ticked : Array.from(selectedPaths.keys()).filter',
+                         self.html)
         self.assertIn('ثم اسحب العناصر إليه', self.html)
+        # An empty created folder is legal and is created on the destination.
+        self.assertIn("out.push({dest: rel, paths: []});", self.html)
 
-    def test_bulk_assign_and_unassign_are_icon_only(self):
-        # Two long labels were crowding the bulk bar; the icons carry the verbs.
-        self.assertIn("assignButton.className = 'bulk-icon is-accent';", self.html)
-        self.assertIn("clearButton.className = 'bulk-icon is-sand';", self.html)
-        self.assertIn("spriteIcon('ico-folder-in')", self.html)
-        self.assertIn("spriteIcon('ico-folder-out')", self.html)
-        self.assertNotIn("assignButton.textContent = 'إسناد لمجلد'", self.html)
-        self.assertNotIn("clearButton.textContent = 'إخراج من المجلد'", self.html)
+    def test_bulk_actions_are_one_move_button(self):
+        # Two guessed icons (in/out) became one labelled control: «نقل إلى…»
+        # opens the same sheet the row chip does, and that sheet lists
+        # «بدون مجلد» at the top, so it is also the way out.
+        self.assertIn("moveButton.className = 'bulk-move';", self.html)
+        self.assertIn("moveButton.setAttribute('data-bulk-act', 'assign');", self.html)
+        self.assertIn('<span>نقل إلى…</span>', self.html)
+        self.assertNotIn("data-bulk-act', 'clear'", self.html)
+        self.assertNotIn('.bulk-icon {', self.html)
+        self.assertIn('بدون مجلد — جذر الوجهة', self.html)
 
     def test_the_three_queue_tools_share_one_row(self):
         # Saved operations, a new folder and smart organise are the same kind of
@@ -1373,10 +1387,15 @@ class PageControlsTests(unittest.TestCase):
         self.assertIn('title="مجلد جديد فارغ"', tools)
         self.assertIn('aria-label="تنظيم ذكي"', tools)
 
-    def test_the_worker_receives_folders_in_pre_order(self):
-        # The list shows a parent before its nested children; the request must
-        # keep that order so the queue on the card is the queue on screen.
-        self.assertIn('let usedGroups = groupRows().filter(function(g) {', self.html)
+    def test_the_worker_receives_the_tree_as_ordered_segments(self):
+        # The list shows a container before what is inside it; `segments` keeps
+        # that pre-order and each created folder travels as a dest-only entry.
+        self.assertIn('segments: segments,', self.html)
+        self.assertIn('let segments = queueSegments();', self.html)
+        self.assertIn("out.push({dest: rel, paths: []});", self.html)
+        self.assertIn("out.push({dest: parentDest, paths: [node.path]});", self.html)
+        self.assertIn('syncQueueTreeWithSelection();', self.html)
+        self.assertNotIn('usedGroups', self.html)
 
     def test_the_queue_has_no_written_explanation(self):
         # The list explains itself; the paragraph above it cost a row of space.
@@ -1391,22 +1410,21 @@ class PageControlsTests(unittest.TestCase):
         self.assertIn('if (Math.abs(e.clientX - queuePress.startX) > 8 ||', self.html)
         self.assertIn("document.body.classList.add('queue-dragging')", self.html)
 
-    def test_new_copy_folder_takes_the_selected_items(self):
-        # The common intent is "put these in one folder": creating a folder fills
-        # it from the ticked rows, or from everything still ungrouped.
-        self.assertIn('function startNewGroup() {', self.html)
-        self.assertIn('let ticked = Array.from(bulkSelectedPaths)', self.html)
-        self.assertIn("return !groupNameForPath(p);", self.html)
-        self.assertIn('window.SDMP3GroupOps.assignPaths(', self.html)
+    def test_a_created_folder_rename_is_a_single_segment(self):
+        # The name of a created folder is one FAT segment, validated before the
+        # copy so a bad name cannot reach the destination.
+        self.assertIn('function groupSegmentError(seg)', self.html)
+        self.assertIn('GROUP_SEG_MAX', self.html)
+        self.assertIn('function groupSiblingNameError(name, node)', self.html)
+        self.assertIn('function commitGroupRename()', self.html)
 
-    def test_copy_request_sends_each_folder_in_the_order_shown(self):
-        # A group is planned as its own segment in the order received, so the
-        # arrows inside a folder must edit the array itself: the request sends
-        # exactly the order the user sees under the band.
+    def test_copy_request_sends_the_plan_order_never_a_resort(self):
+        # `segments` is built by walking the tree in the order shown; nothing
+        # re-sorts roots, so the queue on the card is the queue on screen.
         self.assertNotIn('inCopyOrder', self.html)
-        self.assertIn('paths: g.paths.filter(function(p) { return selectedPaths.has(p); })', self.html)
-        self.assertIn('function moveRootInOrder(path, delta)', self.html)
-        self.assertIn('if (!swapRootInList(block.group.paths, path, delta)) return;', self.html)
+        self.assertNotIn('usedGroups', self.html)
+        self.assertIn('(function walk(nodes, parentDest) {', self.html)
+        self.assertIn('})(queueTree, \'\');', self.html)
 
     def test_sort_options_are_short_enough_to_match_the_button(self):
         # «التاريخ (الأحدث أولاً)» made the select twice as long as the button
@@ -1422,7 +1440,7 @@ class PageControlsTests(unittest.TestCase):
 
 
 class TransferRouteTests(unittest.TestCase):
-    def test_main_page_loads_flat_group_and_bulk_assignment_controls(self):
+    def test_main_page_loads_the_tree_queue_and_bulk_assignment_controls(self):
         client = project.app.test_client()
         page = client.get('/')
         self.assertEqual(page.status_code, 200)
@@ -1432,22 +1450,49 @@ class TransferRouteTests(unittest.TestCase):
         self.assertNotIn('groupParentModal', html)
         self.assertIn('data-bulk-act', html)
         self.assertIn('bulk-item-check', html)
-        self.assertIn('window.SDMP3GroupOps.leafName(name)', html)
-        self.assertIn("band.setAttribute('data-drop', '1');", html)
-        self.assertIn("head.setAttribute('data-loose', '1');", html)
-        self.assertIn('أفلت صفاً هنا لإخراجه من مجلده', html)
+        self.assertIn('function queueTreeFromLegacy(paths, groups)', html)
+        self.assertIn('function queueNodeRow(node, depth, orderPos)', html)
+        self.assertIn('function queueSegments()', html)
         self.assertIn("browseToggle.innerHTML = spriteIcon('ico-chevron-right');", html)
         self.assertIn("browseToggle.setAttribute('aria-expanded'", html)
         self.assertIn('selectedBrowseExpanded', html)
         self.assertIn('renderSelectedBrowseBranch', html)
-        move_function = html.split('function movePathsToGroup(paths, gid) {', 1)[1].split(
-            'function movePathToGroup', 1)[0]
+        move_function = html.split('function movePathsToNode(paths, containerNode) {', 1)[1].split(
+            'function assignPathsToGroup', 1)[0]
         self.assertIn('bulkSelectedPaths.clear()', move_function)
         self.assertNotIn('selectedPaths.clear()', move_function)
         helper = client.get('/static/sdmp3_group_ops.js')
         self.assertEqual(helper.status_code, 200)
         helper.close()
 
+    def test_transfer_route_accepts_ordered_segments_with_an_empty_created_folder(self):
+        with tempfile.TemporaryDirectory() as tempdir:
+            source = os.path.join(tempdir, 'source')
+            destination = os.path.join(tempdir, 'destination')
+            os.makedirs(source)
+            os.makedirs(destination)
+            project.reset_state()
+            try:
+                with mock.patch.object(project, 'check_destination', return_value=None), \
+                        mock.patch.object(project.threading, 'Thread') as thread_factory, \
+                        mock.patch.object(project, 'ACTIVE_THREAD', None):
+                    response = project.app.test_client().post('/transfer/start', json={
+                        'paths': [source],
+                        'dest': destination,
+                        'segments': [
+                            {'dest': 'A', 'paths': []},
+                            {'dest': 'A', 'paths': [source]},
+                        ],
+                        'verify': False,
+                    })
+
+                self.assertEqual(response.status_code, 200)
+                self.assertTrue(response.get_json()['success'])
+                self.assertEqual(
+                    thread_factory.call_args.kwargs['kwargs']['segments'],
+                    [('A', []), ('A', [source])])
+            finally:
+                project.reset_state()
 
     def test_selected_folder_browse_api_returns_children_for_exclusions(self):
         with tempfile.TemporaryDirectory() as tempdir:

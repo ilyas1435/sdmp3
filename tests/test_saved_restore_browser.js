@@ -78,7 +78,7 @@ async function main() {
         const cases = JSON.parse(process.env.SDMP3_RESTORE_CASES);
         const results = [];
         for (const test of cases) {
-            await evaluate(`selectedPaths.clear(); copyGroups = []; excludedPaths.clear();
+            await evaluate(`selectedPaths.clear(); queueTree = []; excludedPaths.clear();
                 selectedSizes = {}; savedOperationLoadingId = '';
                 openSavedOperationsModal();`);
             const selector = `[data-saved-operation-load="${test.id}"]`;
@@ -87,7 +87,7 @@ async function main() {
             await waitFor("!savedOperationLoadingId");
             const result = await evaluate(`({
                 paths: Array.from(selectedPaths.keys()),
-                groups: copyGroups.map(group => ({name: group.name, paths: group.paths})),
+                tree: serializeQueueNodes(queueTree),
                 excludes: Array.from(excludedPaths),
                 status: document.getElementById('savedOperationsStatus').textContent,
                 warning: document.getElementById('groupStatusHint').textContent,

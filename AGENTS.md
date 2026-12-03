@@ -13,7 +13,7 @@ testing without Flask:
 |--------|------|-----------|
 | `sdmp3_themes.py` | theme registry, CSS tokens, WCAG contrast contract | `python sdmp3_themes.py` |
 | `sdmp3_state.py` | atomic `settings.json` / `search_history.json` / `index_settings.json` | `python sdmp3_state.py` |
-| `sdmp3_groups.py` | group paths (nested groups) validation + folder chain | `python sdmp3_groups.py` |
+| `sdmp3_groups.py` | destination plan paths (`segments`) + legacy groups: name/path validation, folder chain, duplicate claims | `python sdmp3_groups.py` |
 | `sdmp3_fonts.py` | font registry (11 Arabic Google fonts, variable + static weights), `@font-face` CSS, size presets | `python sdmp3_fonts.py` |
 
 They must stay **Flask-free and global-free**: `project.py` imports them, never
@@ -119,36 +119,44 @@ them — do not reintroduce a `sorted(paths, …)` there.
   e.g. `درجة 10³` killed the whole copy **during planning** — before
   «copy start» — with «invalid literal for int() with base 10: '³'». Any numeric
   parse of a user-supplied name must use `isdecimal()` (or a guarded `int()`).
-- **Copy groups** (`groups: [{name, paths}]` on `/transfer/start`): one or more
-  FAT-legal parent folder paths, each created inside the destination *first*, then
-  the roots assigned to it are copied inside it. The worker plans each group as its
-  own segment (`plan_segment(gpaths, dest/name)`), inserts the group's whole
-  directory chain at that segment's front (parents first), then plans the
-  **ungrouped** roots straight into `dest` last. So the queue stays one flat,
-  ordered list — the group folder never contains another segment's files, and
-  ungrouped items keep today's behaviour. The source tree is never modified.
-  - **Nested groups are paths**, not a tree: `name` may be `"العلماء/ابن باز"`
-    (a breadcrumb). `sdmp3_groups.py` owns the rules: `validate_group_name` (one
-    FAT segment), `validate_group_path` (collapse `//`, drop leading/trailing `/`,
-    every segment legal, depth ≤ `GROUP_MAX_DEPTH` = 3, whole path ≤
-    `GROUP_PATH_MAX` = 180), `group_segments`, `group_dir_chain(dest, name)` →
-    `[dest/A, dest/A/B]`. `/`, `\`, `:`, `*`, `?`, `"`, `<`, `>`, `|` are refused;
-    a name may not end in a space or a dot.
-  - `prepare_copy_groups()` rejects duplicate full paths (casefold: FAT is
-    case-insensitive) — `A` and `A/B` are **not** duplicates, that is nesting —
-    rejects a path that is not in the selection and a path that sits in two
-    groups, and **drops empty groups**. An old single `group` field is still
-    accepted (wrapped into one group).
-  - A group's **first segment** equal (casefold) to the basename of an
-    **ungrouped** root is refused in the route *and* in the worker: otherwise that
-    root would silently land inside the group folder and mix two trees.
-  - Any existing group folder is a merge, so the route returns one
-    `needs_group_confirm` listing **all** of them (`groups: [names]`) until the
-    request carries `confirm_merge: true`; the UI asks once, before anything is
-    written. Every level of a nested chain is checked: a *file* where a folder
-    must go is refused before the copy starts.
-  - Queue order for groups `A` + `A/B`: dir `A`, dir `A/B`, then `A/B`'s tree
-    (`A/B/Books`, its files), then `A`'s own tree. Verified by test.
+- **The copy plan is a tree: `segments: [{dest, paths}]`** (v3.36+). `dest` is the
+  destination folder **relative to the chosen destination** (`''` = the root,
+  `'A'` = `<dest>/A`, `'A/B'` = nested) and `paths` are the source roots that
+  belong directly in it. The list is ordered pre-order, as the queue shows it; a
+  segment with an **empty `paths`** is a created folder that must exist on the card
+  with nothing in it. That one shape covers a created folder, a selected folder
+  nested inside it, and a selected folder containing a created one — no separate
+  "groups" concept is needed. The worker plans each segment with
+  `plan_segment(seg_paths, <dest>/<rel>)`, emits the folder's whole directory chain
+  first (parents first, deduped in `emitted_dirs`), and keeps the queue one flat,
+  ordered list. The source tree is never modified.
+  - Validation lives in `sdmp3_groups.py`: `validate_plan_path()` accepts a
+    relative path (empty = root), collapses `//`, drops leading/trailing `/`, and
+    applies the FAT name rules to every segment (`validate_group_name`). `/`, `\`,
+    `:`, `*`, `?`, `"`, `<`, `>`, `|` are refused; a segment may not end in a space
+    or a dot and may not exceed 80 chars; the whole path is capped at
+    `GROUP_PATH_MAX` (180) and the depth at **`PLAN_MAX_DEPTH` = 12** (a tree can
+    nest deeper than the old manual `GROUP_MAX_DEPTH` = 3, which still limits a
+    *typed* group name).
+  - `prepare_copy_segments()` normalises each entry, then `_claim_name()` refuses
+    two entries that would write the same name into the same destination folder
+    (casefold, because FAT is case-insensitive), a path that is not in the
+    selection, and a path that appears in two segments. Empty created folders are
+    kept, not dropped.
+  - A created folder that already exists on the destination is a **merge**, so
+    `_segment_plan_response()` reuses the existing answer shape
+    (`needs_group_confirm` + `groups: [names]` + `error`) listing **every** existing
+    folder until the request carries `confirm_merge: true`; the UI asks once,
+    before anything is written (`startTransfer(true, false)`). A *file* where a
+    folder must go is refused before the copy starts, at every level of the chain.
+  - **Legacy `groups: [{name, paths}]` is still accepted** (an old page or a saved
+    `.json` request): it is the same plan with every path in one flat list —
+    assigned roots inside `<dest>/<name>`, unassigned roots straight into `dest`.
+    `prepare_copy_groups()` keeps every rule it had (duplicate full paths, a path in
+    two groups, a group's first segment equal to an ungrouped root's basename,
+    empty groups dropped, an old single `group` field wrapped into one group), and
+    the worker's group branch is untouched. Do not delete it while old requests may
+    still arrive; it is not the model the UI uses.
 
 - **Post-copy verification** (`verify: true` by default): after the final
   `sync_with_heartbeat()`, `verify_copied_files()` makes **one metadata-only walk**
@@ -456,95 +464,99 @@ three `<section class="section">` blocks separated by a hairline (`.section + .s
   the progress dialog's `#speedText` are written with `textContent`, never
   `innerText` (jsdom has no `innerText`, and that is the gate's environment).
 
-## «العناصر المحددة» is the queue: copy folders are bands inside it
-`#selectedModal` is one list, not a list plus a folder panel. A copy folder is a
-coloured **band row** with its members indented under it; everything unassigned
-follows under the neutral «بدون مجلد» header. A group is still
-`{id, name, paths}` and a path lives in exactly one group. A name may now really
-be nested (`A/B`, depth ≤ 3) and is shown as a breadcrumb.
+## «العناصر المحددة» is ONE destination tree
+`#selectedModal` shows a single tree, not a list plus a folder panel. A **node** is
+one of two shapes:
 
-- **The block order is the copy order.** `queueBlocks()` returns
-  `[{group, paths}]` in `groupRows()` order, then `{group: null, paths}` for the
-  ungrouped roots. `renderSelectedRows()` renders those blocks; it never derives
-  a second order. A path already placed in a folder is never rendered again
-  below — the same item cannot look copyable twice.
-- **The band** (`.queue-band`) is the only accented row in the window:
-  `--accent-soft` fill, `--accent-line` border and a 3px `--accent` stripe. It
-  carries the stacked order pair, a folder icon, the name, `queue-band-count`
-  and `queue-band-size` (bytes summed from `selectedSizes`, no extra request),
-  then rename/delete (`[data-act]`). `.selected-list` itself is a slightly
-  darker workspace (`--surface-field` + `--field-line` + radius), so the window
-  reads as layers instead of one flat grey field. A nested band carries
-  `.queue-depth-2` / `-3` (and its `.queue-members` the same), which is the only
-  thing that changes: the DOM stays one flat list. There is **no** written
-  explanation above the queue — `.order-hint` was removed.
-- **Every folder is orderable, at any depth.** `groupOrderPositions()` groups
-  bands by `groupParentKey(name)`; `moveGroupInOrder(gid, ±1)` swaps a folder
-  with its nearest **sibling** and then sets `copyGroups = groupRows()`, which
-  re-emits pre-order (parent, its children, then the next sibling) so each
-  folder keeps its own subtree and array order == screen order. `startTransfer()`
-  walks `groupRows()` too, so `A` is planned before `A/B`.
-- **Members** keep the browser-like `.selected-row` shape but sit in
-  `.queue-members`: indented behind a 2px `--accent-line` rail. The container
-  already says where they go, so a member row has **no** folder chip; an
-  ungrouped row keeps the dashed icon-only chip as its assignment shortcut.
-- **Row arrows are block-scoped.** `moveRootInOrder(path, ±1)` looks the row up
-  with `blockOfPath`: a grouped root is moved inside its folder's `paths` array,
-  an ungrouped root inside the queue `Map`. A tap can therefore never assign an
-  item to a folder; a file keeps its slot while roots swap around it.
-  `startTransfer()` sends each `g.paths` **as stored** (no re-sorting) — see
-  «Copy order».
-- **The three tools are one row** (`.selected-tools`): «العمليات المحفوظة»
-  (`#savedOperationsBtn`, `ico-bookmark` + word, accent-tinted), a new folder
-  (`ico-folder-plus`, icon-only, neutral with an accent icon) and «تنظيم ذكي»
-  (`ico-spark`, icon-only, sand). Titles + `aria-label` carry the words.
-- **Saving lives in the saved-operations modal** (`.saved-save-card`): a name
-  input + «حفظ التحديد الحالي» (`saveOperationFromCard()`), plus the update
-  button (`#savedOperationsUpdateBtn`) for the active operation. The window
-  header no longer has «حفظ / المحفوظة / تحديث»; the old name dialog remains
-  only for renaming a saved operation.
-- **Creating starts empty.** `startNewGroup()` adds `مجلد N` and assigns **only**
-  the rows ticked in the bulk bar; with nothing ticked it stays empty and waits
-  for a drag. It opens the inline rename. (The old fallback assigned every
-  ungrouped item — that force-assignment is gone.)
-- **An empty folder is still shown.** `renderSelectedRows()` no longer returns
-  early on an empty selection: the bands and their `.queue-empty` hints render,
-  the bulk bar is omitted, and a `.queue-empty-selection` note sits at the end.
-- **Renaming happens in the band** (`startRenameGroup` → `.queue-rename` input):
-  Enter saves, Esc cancels, ✓/✕ do the same. `groupRenameError` validates the
-  segment, the whole path length, casefold duplicates and the resulting depth;
-  Save is disabled while there is an error. Renaming a parent renames every
-  descendant, and a rename whose folder disappears is dropped.
-- **Delete** (`deleteGroup`) removes the folder and its nested children; its
-  files stay selected and become ungrouped again.
-- **Drop a folder on a folder = nesting in the plan only.** `nestGroups()` calls
-  `window.SDMP3GroupOps.moveGroup(groups, sourceId, targetId)`, which owns every
-  rule (self/subtree, casefold duplicates, `GROUP_MAX_DEPTH` = 3, FAT names and
-  length) and renames the whole subtree. Nothing is merged; the target keeps its
-  own items. An 8-second undo through `showQueueUndo()` restores the snapshot.
-- **Drop on empty space = the destination root.** `dropTargetFor(node, point)`
-  falls back to `{root: true}` when the pointer is inside `#selectedList`'s own
-  rect but on no band/row — the side margins and the space under the last row
-  count. `unnestGroup()` moves a folder back to the root (`SDMP3GroupOps.
-  moveGroup(groups, id, null)`), and a row dropped there is unassigned. A
-  casefold collision at the root is refused with a status line, never renamed
-  silently. `.selected-list.is-drop-root` highlights the surface while dragging.
-- **Two drag paths.** HTML5 drag & drop (`dragstart`/`dragover`/`drop`, payload
-  `text/x-sdmp3-group` / `text/x-sdmp3-path`) for a mouse; on touch, HTML5 drag
-  never fires, so a **260 ms long-press** lifts the row/band into a floating
-  `.queue-drag-ghost`, `pointermove` highlights the target via
-  `elementFromPoint`, and `pointerup` calls the same `applyQueueDrop()`. Moving
-  more than 8px before the timer fires cancels the press, so scrolling still
-  wins. The row is checked before its band, so a member is dragged as itself.
-  **Nothing on the source is ever renamed, moved or deleted from this window** —
-  it is a staging area, and the card is only written on «بدء النسخ».
-- **Bulk actions are icon-only.** `.bulk-icon.is-accent` (`ico-folder-in`) assigns
-  the ticked rows to a folder and `.bulk-icon.is-sand` (`ico-folder-out`) takes
-  them out; `تحديد الكل` + the count and the red `ico-remove` stay. Every button
-  keeps an `aria-label`/`title`.
-- One **delegated** listener on `#selectedList` handles bulk actions, band
-  actions, chips, both drag paths and the bulk checkboxes; no group name or path
-  is ever interpolated into an inline `onclick`.
+```js
+{id, kind:'path',    path, isDir, children: []}   // something selected from the source
+{id, kind:'created', name,        children: []}   // a folder created here
+```
+
+Both render through the same `queueNodeRow(node, depth, orderPos)` — same chevron,
+same stacked order pair, same drag & drop, same checkbox. The **only** difference
+is a 7px `.queue-created-dot` before the name, so the eye can tell which folder the
+app will invent on the card. There is no accent band, no side rail, no separate
+panel and no colour that only one model wears.
+
+- **Children order is the copy order.** `queueTree` is an array in pre-order at
+  every level: a container first, then its children in their own order. One mixed
+  root list — created folders and selected roots interleave freely.
+  `renderSelectedRows()` renders `queueTree` and a path already placed inside a
+  container is never rendered again at the root (`findQueuePathNode(path, tree)`
+  checks the tree being built, not the live one).
+- **`syncQueueTreeWithSelection()` is the only reconciler.** It appends every newly
+  selected path as a root node (in selection order) and prunes nodes whose path
+  left the selection (`pruneQueueNodes` lifts their children one level). Called
+  from `renderSelectedRows()`, `refreshCheckboxStates()`, `startTransfer()` and
+  every saved-operation payload, so the tree can never disagree with
+  `selectedPaths`. It **never removes a created folder** — an empty one is a legal
+  node (a folder the user wants on the card). Created folders go away only by an
+  explicit delete, by smart-organise merging into an existing folder, or by the
+  post-copy `flattenCreatedNodes()` once their job is done.
+- **Any container expands.** A created folder shows its plan children under
+  `.queue-children` (indented behind one `--field-line` rail, depth 1..3 drawn);
+  a selected source folder shows its **real** contents read-only via
+  `renderSelectedBrowseBranch`, which is how a file inside it is excluded from the
+  copy. `queueCollapsed` holds the closed created nodes (session only — ids are
+  re-issued on restore).
+- **Every row is orderable among its siblings.** `queueOrderPositions()` keys the
+  pair by `siblings.indexOf(node)`; `moveQueueNodeInOrder(id, ±1)` swaps the node
+  with its nearest sibling **in its own array** and flashes it (`.is-moved`).
+  `queueNodeIsOrderable()` is `kind === 'created' || isDir || isZipRoot(path)` — a
+  plain file has no arrows but keeps an empty `.order-slot` so names align. A tap
+  can never assign an item to a folder.
+- **Creating** (`startNewGroup()`) adds one `مجلد N` root (unique via
+  `uniqueGroupName`), assigns **only** the rows ticked in the bulk bar, and opens
+  the inline rename. With nothing ticked it stays empty and waits for a drag — the
+  old "assign every ungrouped item" fallback is gone. An empty created folder is
+  still shown with `.queue-empty-hint` («سيُنشأ على الوجهة») and is still sent.
+- **Renaming** (`startRenameGroup` → `.queue-rename` input): Enter saves, Esc
+  cancels, ✓/✕ do the same. `groupRenameError` validates one FAT segment
+  (`groupSegmentError`), the resulting sibling name (`groupSiblingNameError`,
+  casefold) and length; Save is disabled while there is an error.
+- **Delete never loses anything.** `deleteQueueNode(id)` splices the node out and
+  re-inserts its children **exactly where it was**, so a container's contents step
+  up one level. A `kind:'path'` node also leaves the selection (`excludePath` +
+  `selectedPaths.delete`). A created folder's delete is undoable
+  (`showQueueUndo` → `restoreSelectionSnapshot`).
+- **Drop = nesting in the plan only.** `dropNodeInto(node, container)` calls
+  `queueDropError()`: no self, no descendant (`queueDescendantIds`), and no
+  duplicate **destination** name among the target's siblings (the root list is the
+  sibling set for `container === null`). On success it moves the node and pushes a
+  whole-tree undo snapshot. `dropTargetFor()` returns `{root: true}` when the
+  pointer is inside `#selectedList` but on no `.queue-node` — the margins and the
+  space under the last row mean «جذر الوجهة»; `.selected-list.is-drop-root`
+  highlights it. **The source is never renamed, moved or deleted here** — the
+  window is a plan, and the card is only written on «بدء النسخ».
+- **Two drag paths.** HTML5 drag & drop (payload `text/x-sdmp3-node`) for a mouse;
+  on touch a **260 ms long-press** lifts the row into `.queue-drag-ghost`,
+  `pointermove` highlights the target via `elementFromPoint`, and `pointerup` calls
+  the same `applyQueueDrop()`. Moving more than 8px before the timer fires cancels
+  the press, so scrolling wins.
+- **Bulk actions are one labelled control.** `.bulk-move` «نقل إلى…» opens the same
+  assign sheet a row chip opens, and that sheet lists «بدون مجلد — جذر الوجهة»
+  first, so the same button is the way out. `تحديد الكل` + the count and the red
+  `ico-remove` stay. Two guessed in/out icons were removed: they made the user
+  decode a symbol to find out it was the same sheet.
+- **The three tools are one row, all icon-only** (`.selected-tools`):
+  «العمليات المحفوظة» (`#savedOperationsBtn`, `ico-bookmark`, `tool-btn icon-only
+  is-accent`), a new folder (`ico-folder-plus`) and «تنظيم ذكي» (`ico-spark`,
+  sand). `title` + `aria-label` carry the words.
+- **Saving lives in the saved-operations modal** (`.saved-save-card`): a name input
+  + «حفظ التحديد الحالي» (`saveOperationFromCard()`), plus the update button
+  (`#savedOperationsUpdateBtn`) for the active operation. The old name dialog
+  remains only for renaming.
+- **The assign sheet** (`renderAssignGroupList`) is a tree-aware list: one row per
+  created folder, indented by depth, keyed by `data-node-id`, with «بدون مجلد —
+  جذر الوجهة» first, then `createAssignGroup()`. `movePathsToNode(paths, node)`
+  clears the bulk ticks and moves only the listed paths. Both it and
+  `applySmartPreview()` record `filledCreatedIds()` before the move and call
+  `dropEmptiedCreatedNodes()` after it, so a container emptied **by this edit**
+  disappears while a folder the user left empty on purpose survives.
+- One **delegated** listener on `#selectedList` handles bulk actions, node actions
+  (`[data-act]`), chips, both drag paths and the bulk checkboxes; no folder name or
+  path is ever interpolated into an inline `onclick`.
 
 ## «تنظيم ذكي»: propose from the selection, preview, apply
 `smartOrganizeGroups()` builds its proposal **only from `selectedPaths`** — the
@@ -564,110 +576,114 @@ no longer reaches the page.
 
 The proposal is a **preview** (`smartPreview` → `#smartPreview`): one proposed
 folder with its item count and «موجود/جديد»; nothing is written until
-«تطبيق على 1 مجلد». `applySmartPreview()` removes moved paths from their
-previous group, **preserves existing members that are not selected**, reuses a
-folder whose `groupPathKey` already exists, drops groups that became empty, and
-commits `copyGroups` only after building the full next list.
-`cancelSmartPreview()` throws the proposal away.
+«تطبيق على 1 مجلد». `applySmartPreview()` finds a **root created node** whose
+label matches (so a second organise merges into the same folder instead of
+stacking another), moves the selected paths into it, **preserves members that are
+not selected**, drops the containers this move emptied, and commits `queueTree`
+only after building the full next list. A whole-tree undo snapshot is pushed
+first. `cancelSmartPreview()` throws the proposal away.
 
 ## Remembered UI state (`localStorage sdmp3_ui_state_v1`)
 A refresh used to lose the cart. Now `scheduleUiSave()` (300ms debounce, called
 from `renderGroupUI`) writes
-`{v:1, source, search, paths:[[path,isDir]], excludes, groups:[{name,paths}]}` and
+`{v:1, source, search, paths:[[path,isDir]], excludes, tree:[...]}` and
 `restoreUiState()` (from `window.onload`, after the tree is requested) rebuilds
-the selection, the groups and the search folder. Additive and cheap:
+the selection, the plan tree and the search folder. Additive and cheap:
 
 - `uiStateReady` gates both directions: nothing is written before the restore
   has run, so the page cannot overwrite the saved state with an empty one.
 - More than `UI_STATE_MAX_PATHS` (3000) selected paths skips the write rather
   than throwing a quota error on a phone.
+- `tree` is `serializeQueueNodes(queueTree)` — `{kind, path|name, children}` with
+  no ids; `restoreQueueNodes()` re-issues them from `nextQueueId`, so a saved id
+  can never collide with a live one. A state file written by an older version
+  only has `groups`; `restoreUiState()` converts it through
+  `queueTreeFromLegacy(paths, groups)`.
 - The restored selection is verified once against the server:
   `pruneMissingSelection()` posts to `/api/sizes` and drops every path the
   response lists in **`missing`** (`dropMissingPath`). `/api/sizes` computes it
   from the same `os.path.exists(root)` it already needed — one test per walked
   root, never a second stat per item.
-- A card that was pulled out comes back as nothing, not as a ghost selection.
-- Saved groups whose name no longer validates, or whose paths all vanished, are
-  dropped silently (`groupNameError`); ids are re-issued from `nextGroupId`.
+- A card that was pulled out comes back as nothing, not as a ghost selection;
+  `dropMissingPath` prunes the node and lifts whatever was inside it.
 
 ## Copy order: the selected list is the queue
-«العناصر المحددة» (`#selectedModal` → `#selectedList`) is not just a cart: its
-**folder rows are in copy order**, and the first folder in the list is copied
-first. This is done with two taps, not a drag — HTML5 drag & drop never fires on
-a touch screen, and the phone is the target device.
+«العناصر المحددة» (`#selectedModal` → `#selectedList`) is not just a cart: it **is
+the copy plan**, and what you see top-to-bottom is what the worker writes first.
+This is done with two taps, not a drag — HTML5 drag & drop never fires on a touch
+screen, and the phone is the target device.
 
-- `selectedPaths` is a `Map` and `startTransfer()` sends `paths:
-  Array.from(selectedPaths.keys())` — so **Map order is the request order**, and
-  the server plans the roots in exactly that sequence (`plan_transfer()` no
-  longer sorts its roots; ordering *inside* a folder stays DFS +
-  `natural_sort_key`, which is the JOC playback order).
-- Every **root** row renders `.order-ctl` as the **first cell of the row** — the
-  far edge in RTL, before the row checkbox — with **two arrows stacked
-  vertically** (`ico-arrow-up`/`ico-arrow-down`, 24×18 each) through
+- **One mixed root list.** `queueTree` holds created folders and selected roots in
+  one array; a created folder may also sit inside a selected folder's plan, and a
+  selected folder inside a created one. Order at every level is array order, and
+  `queueSegments()` walks it in pre-order — so a container is always planned before
+  its contents.
+- **`segments` is the request.** `startTransfer()` sends
+  `segments: [{dest, paths}]` where `dest` is **relative to the chosen
+  destination** (`''` = the destination root, `'A'` = under it, `'A/B'` = nested)
+  and `paths` are the roots that belong directly in that folder (empty for a
+  created folder that has no members). `paths` (the flat selection) is still sent
+  for the totals/guards. `POST /transfer/start` branches on
+  `data.get('segments') is not None` → `_start_tree_transfer()` →
+  `prepare_copy_segments()`; the legacy `groups` branch is untouched for an old
+  page.
+- **Every orderable row carries the pair as its first cell** — the far edge in
+  RTL, before the row checkbox — two arrows stacked vertically
+  (`ico-arrow-up`/`ico-arrow-down`, 24×18 each) through
   `orderButton(iconId, label, disabled, onClick)`. There is **no order number** —
   the printed `1..N` badge was noise, the arrows are the control. A **selected
-  `.zip` is a root too** (`isZipRoot(path)`): it is unpacked into a folder named
-  after the archive, so it carries the same arrows as a folder and can be placed
-  first. The first root's up and the last root's down are `disabled`; each button
-  carries an `aria-label` («تقديم/تأخير «name» في ترتيب النسخ»).
-  `.order-btn:active` scales and tints (`--accent-soft`) so a tap is felt, and the
-  row that moved gets `.is-moved` (`orderFlash`, 0.5s) + `scrollIntoView`
-  (`behavior:'auto'`) so the eye can follow it. A plain file renders an empty
-  `.order-slot` of the same 24px width, so every name starts on one vertical
-  line.
+  `.zip` is orderable too** (`isZipRoot(path)`): it is unpacked into a folder named
+  after the archive, so it can be placed first. The first sibling's up and the
+  last sibling's down are `disabled`; each button carries an `aria-label`
+  («تقديم/تأخير «name» في ترتيب النسخ»). `.order-btn:active` scales and tints
+  (`--accent-soft`) so a tap is felt, and the row that moved gets `.is-moved`
+  (`orderFlash`, 0.5s) + `scrollIntoView({behavior:'auto'})`. A plain file renders
+  an empty `.order-slot` of the same 24px width, so every name starts on one
+  vertical line.
+- **`moveQueueNodeInOrder(id, ±1)` is scoped to the node's own array** — its
+  parent's `children` or `queueTree` — so an arrow tap can never change a row's
+  parent. It swaps with the nearest **orderable** sibling, leaving plain files in
+  their slots.
 - **Each row is one line, like the source browser**: order cell · checkbox ·
-  chevron · icon · name · folder chip · size · remove. The chevron is a **bare
-  glyph immediately to the right of the folder icon** (`border:0`, no
-  background, rotating 90° when open) and a file gets `.selected-row-chevron-slot`.
-  `.selected-row` is a hairline list row (`border-bottom:1px solid var(--border)`,
-  no card box, no `.selected-row-main/_top/_meta` second line any more), so the
-  window reads as a list and the rows are much shorter than before. A row inside
-  a copy folder shows **no** chip at all — its band already says where it goes;
-  only an ungrouped row carries the dashed chip. On a phone the gaps, the size
-  column and the chip tighten rather than dropping information.
+  chevron · icon/(created dot) · name · count · folder chip · size · actions. The
+  chevron is a **bare glyph immediately to the right of the icon** (`border:0`, no
+  background, rotating 90° when open) and a file gets
+  `.selected-row-chevron-slot`. `.selected-row` is a hairline list row
+  (`border-bottom:1px solid var(--border)`, no card box), so the window reads as a
+  list. Every path row keeps the dashed icon-only `.group-chip.none`
+  (`aria-label="نقل إلى مجلد"`) — with one tree a member can be nested at any
+  depth, so its way out cannot disappear. «إزالة» is the small `.selected-remove`
+  glyph (`ico-remove`) instead of a labelled `btn-outline`, with the same
+  `unselectFromModal(path)` action.
 - **Bulk removal + undo.** The sticky `.bulk-assign-bar` carries `تحديد الكل` +
-  count, two 32px icon buttons (`ico-folder-in` accent for assign,
-  `ico-folder-out` sand for unassign) and a `32px` icon-only `.bulk-remove`
+  count, one `.bulk-move` «نقل إلى…» and a `32px` icon-only `.bulk-remove`
   (`ico-remove`, `data-bulk-act="remove"`, disabled at 0 ticked).
   `removeBulkSelection(paths)` drops every ticked row in one tap through
   `dropFromSelection()` (one re-render, not N) and shows `#bulkUndo` above the
   list: «أُزيل N عناصر — تراجع» for 8 seconds. `showQueueUndo()` is one line for
-  both mistakes (a bulk removal and a folder nesting/un-nesting), and
-  `restoreBulkRemoval()` re-adds the paths **at their original Map positions**
-  (this list is the queue, appending them would silently change the copy order)
-  and restores their copy folder. The undo line, not a confirm dialog, is what
-  keeps the tap instant.
+  every reversible mistake (bulk removal, a node delete, a drop, smart-organise)
+  and always restores a **`selectionSnapshot()`** — the selection Map plus a
+  serialised tree — and `restoreSelectionSnapshot()` puts both back exactly,
+  including a container's children at their original level. Restoring a list of
+  paths at their old Map positions was not enough once the tree nested them.
+  The undo line, not a confirm dialog, is what keeps the tap instant.
 - The header is compressed: `#totalSizeSelected` is a one-line `.selected-stats`
   caption («12 عنصر · الحجم 1.2 GB · المساحة كافية (المتبقي 3 GB)», colour only
   on the free-space note) instead of a padded box, so the list gets the space.
-- `moveRootInOrder(path, ±1)` swaps the root with its **nearest neighbouring
-  root inside the same block** — its copy folder's `paths` array when grouped,
-  the queue `Map` when ungrouped — and keeps non-root keys (plain files) in their
-  slots, so a file never jumps because a root moved and the `isDir` flag of
-  whatever lands in a slot is preserved. Only roots are ordered: a folder still
-  sorts its own contents naturally, and **plain files have no arrows**. A tap
-  never assigns an item to a folder — that is the chip or a drop, deliberately.
-- The row's other affordances match the source browser: the expand chevron is a
-  **bare glyph immediately to the right of the folder icon**
-  (`top.insertBefore(browseToggle, top.firstChild)`, `.selected-browse-toggle`
-  with `border:0`/no background, rotating 90° when open) — never a button-shaped
-  box at the end of the name. The unassigned folder chip is an **icon only**
-  (`.group-chip.none`, dashed, `aria-label="إسناد إلى مجلد"`); the words «بدون
-  مجلد» on every row were removed. «إزالة» is the small `.selected-remove` glyph
-  (`ico-remove`, a circled minus from the sprite) instead of a labelled
-  `btn-outline`, with the same `unselectFromModal(path)` action.
-- `scheduleUiSave()` persists the Map order in `sdmp3_ui_state_v1` (the saved
-  `paths` array is written in Map order), and `restoreUiState()` restores it —
-  so a refresh keeps the queue, with no extra key.
-- **A copy folder is a segment with its own order.** `startTransfer()` sends
-  each `g.paths` **in the order stored** (filtered to what is still selected),
-  because that is the order the band shows; there is no `inCopyOrder()`
-  re-sorting any more. The folders themselves are ordered with the same stacked
-  pair on their band (`moveGroupInOrder(gid, ±1)`) and are sent in `groupRows()`
-  order (pre-order: a parent before its nested children) — see «العناصر
-  المحددة».
+- `scheduleUiSave()` persists the tree in `sdmp3_ui_state_v1` (`tree`, plus the
+  `paths` Map order), and `restoreUiState()` restores it — so a refresh keeps the
+  plan, with no extra key.
+- **Saved operations carry the same `tree`.** `currentSavedOperationPayload()`
+  calls `syncQueueTreeWithSelection()` then sends `tree:
+  serializeQueueNodes(queueTree)`; the server's `_validate_saved_tree()` walks it,
+  refuses bad names/depths and requires **exactly** the selected paths
+  (`set(_saved_tree_paths(tree)) == set(selected)`), and `_saved_tree_created_count`
+  feeds the summary. An operation saved with only `groups` converts to the same
+  tree on load, so an old save opens identically.
 - `resumeCopy()` re-sends `lastCopyRequest`, which already carries the ordered
-  `paths`, so a resume reproduces the same sequence.
+  `segments`, so a resume reproduces the same sequence. After a successful copy
+  (`action === 'copy'`) created folders are flattened away
+  (`flattenCreatedNodes` + `remapQueueNodes`), because their job is done.
 
 ## UI invariants
 
@@ -690,10 +706,10 @@ a touch screen, and the phone is the target device.
   Rows are `.selected-row` with `input.bulk-item-check` (plus `#bulkSelectAll`),
   and `refreshCheckboxStates()` only ever touches the browser's `.checkbox`
   class, so the two can never be confused. The folder chip
-  (`button.group-chip[data-path]`) opens the assign sheet for one item.
-  Group-card and assign-sheet buttons are handled by **delegated** listeners
-  reading `data-gid`/`data-act`, so no group name is ever interpolated into an
-  `onclick`.
+  (`button.group-chip[data-node-id]`) opens the assign sheet for one item.
+  Node actions and assign-sheet rows are handled by **delegated** listeners
+  reading `data-node-id`/`data-act`, so no folder name or path is ever
+  interpolated into an `onclick`.
 - **`modal-selected` has a fixed height** (`min(84vh, 760px)`, `92vh` on phones)
   with `#selectedList` as the flex child that scrolls, so the folder list and the
   confirm action cannot slide under the finger. The assign
@@ -701,18 +717,18 @@ a touch screen, and the phone is the target device.
   `modal-settings` uses the same fixed-height rule for its tabs. `#bulkUndo`
   lives between `.selected-head` and `#selectedList`, outside the list, so a
   re-render cannot destroy the undo it offers.
-- Group data lives only in JS: `copyGroups = [{id, name, paths}]`, one path per
-  group. A `name` may be nested (`A/B`, created by dropping one band on another)
-  and is shown as a breadcrumb. It is
-  cleared when a copy finishes with `action === 'copy'` and when the selection
-  becomes empty; cancelled/failed copies keep it for retry. It is mirrored to
-  `sdmp3_ui_state_v1` (see «Remembered UI state») so a refresh keeps the cart.
-- **Group names are still validated as paths** (`sdmp3_groups.py` is the
-  authority): `GROUP_BAD_CHARS` deliberately does **not** contain `/`,
-  depth ≤ `GROUP_MAX_DEPTH` (3), full path ≤ `GROUP_PATH_MAX` (180), each segment
-  ≤ 80. The page applies the same rules in `groupSegmentError` /
-  `groupRenameError`, but there is no «＋ فرع» / `startChildGroup` any more:
-  new folders are one segment.
+- The plan lives only in JS: `queueTree` (see «العناصر المحددة»). It is flattened
+  when a copy finishes with `action === 'copy'` and when the selection becomes
+  empty (created folders that held nothing disappear with it); cancelled/failed
+  copies keep it for retry. It is mirrored to `sdmp3_ui_state_v1` and to a saved
+  operation as `tree`, so a refresh keeps the plan.
+- **A created folder's name is one FAT segment** (`sdmp3_groups.py` is the
+  authority): `GROUP_BAD_CHARS`, ≤ 80 chars, and the sibling-name check is
+  casefold. `GROUP_PATH_MAX` (180) and `PLAN_MAX_DEPTH` (12) bound the *planned*
+  path the tree produces, not what the user types in the rename box.
+  `groupSegmentError`/`groupRenameError`/`groupSiblingNameError` apply the same
+  rules in the page, and there is no «＋ فرع» / `startChildGroup` — a nested folder
+  is made by dropping one row on another.
 - `/` is rendered per request; do not add a cache header to it — it embeds the
   per-volume storage list, the active theme **and** the saved font/size.
 - `theme-color` is the active theme's `--bg` (`{{ theme_bg }}`), not a constant:
