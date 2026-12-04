@@ -26,6 +26,34 @@
         return segments.length ? segments[segments.length - 1] : '';
     }
 
+    function parentPath(path) {
+        const value = String(path || '').replace(/\/+$/, '');
+        const at = value.lastIndexOf('/');
+        return at <= 0 ? (at === 0 ? '/' : '') : value.slice(0, at);
+    }
+
+    // Return a stable, de-duplicated range in the order currently shown.
+    function orderedRange(paths, startPath, endPath) {
+        const ordered = [];
+        const seen = new Set();
+        (paths || []).forEach(function (path) {
+            if (typeof path === 'string' && path && !seen.has(path)) {
+                seen.add(path);
+                ordered.push(path);
+            }
+        });
+        const start = ordered.indexOf(startPath);
+        const end = ordered.indexOf(endPath);
+        if (start < 0 || end < 0) return [];
+        return ordered.slice(Math.min(start, end), Math.max(start, end) + 1);
+    }
+
+    function nextFolderSelectionState(state) {
+        if (state === 'contents') return 'container';
+        if (state === 'container') return 'none';
+        return 'contents';
+    }
+
     // Nearest shared ancestor of a list of relative segment arrays. An empty
     // array means there is no shared sub-folder (the source root itself).
     function commonAncestorSegments(paths) {
@@ -197,6 +225,9 @@
         commonAncestorSegments: commonAncestorSegments,
         clampSegments: clampSegments,
         leafName: leafName,
+        parentPath: parentPath,
+        orderedRange: orderedRange,
+        nextFolderSelectionState: nextFolderSelectionState,
         renameDepthError: renameDepthError
     };
 });

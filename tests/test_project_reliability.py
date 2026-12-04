@@ -81,6 +81,20 @@ class PlanTransferTests(unittest.TestCase):
             'track 10.mp3',
         ])
 
+    def test_selected_folder_can_be_copied_as_an_empty_container(self):
+        folder = os.path.join(self.root, 'empty-container')
+        os.makedirs(os.path.join(folder, 'nested'))
+        with open(os.path.join(folder, 'nested', 'track.mp3'), 'wb') as fh:
+            fh.write(b'x')
+
+        tasks, total_files, total_bytes, _skipped = project.plan_transfer(
+            [folder], self.dest, excludes={
+                os.path.join(folder, 'nested')
+            })
+
+        self.assertEqual(tasks, [(folder, os.path.join(self.dest, 'empty-container'), 'dir')])
+        self.assertEqual((total_files, total_bytes), (0, 0))
+
 
 class CopyWorkerReliabilityTests(unittest.TestCase):
     def setUp(self):
@@ -1254,6 +1268,33 @@ class PageControlsTests(unittest.TestCase):
         self.assertIn('margin-inline-start:auto', self.html)
         self.assertIn('id="selectAllBtn"', self.html)
 
+    def test_browser_has_touch_range_selection_and_visible_endpoints(self):
+        self.assertIn('id="rangeSelectBtn"', self.html)
+        self.assertIn('function toggleRangeSelection()', self.html)
+        self.assertIn('SDMP3GroupOps.orderedRange(', self.html)
+        self.assertIn('.item-row.range-start', self.html)
+        self.assertIn('.item-row.range-end', self.html)
+        self.assertIn('id="rangeSelectionStatus"', self.html)
+
+    def test_folder_selection_cycles_between_contents_container_and_none(self):
+        self.assertIn('function toggleFolderSelection(path)', self.html)
+        self.assertIn('function setFolderContainerOnly(path)', self.html)
+        self.assertIn('containerOnlyPaths.add(path)', self.html)
+        self.assertIn('class="folder-container-only">حاوية فقط', self.html)
+        self.assertIn('function markExcludedSubtree(path)', self.html)
+
+    def test_search_rows_show_their_parent_and_group_names_use_destination_suggestions(self):
+        self.assertIn('SDMP3GroupOps.parentPath(item.path)', self.html)
+        self.assertIn('class="item-parent-path"', self.html)
+        self.assertIn('id="groupFolderSuggestions"', self.html)
+        self.assertIn("data.items.filter(function(item) { return item.is_dir; })", self.html)
+        self.assertIn("fetch('/api/items?path=' + encodeURIComponent(dest))", self.html)
+
+    def test_nested_queue_has_an_explicit_drop_target_for_the_destination_root(self):
+        self.assertIn('function queueHasNestedItems(nodes)', self.html)
+        self.assertIn('queue-root-drop', self.html)
+        self.assertIn('إعادة العنصر إلى جذر الوجهة', self.html)
+
     def test_every_tree_row_is_ordered_among_its_siblings(self):
         # The selected-items list *is* the copy queue, and it is one tree: the
         # arrows move any row among its own siblings, so the shown order is the
@@ -1268,7 +1309,7 @@ class PageControlsTests(unittest.TestCase):
         self.assertIn('id="ico-arrow-down"', self.html)
         # The pair is a column, not a row, and the order number was removed.
         self.assertIn('.order-ctl { display:flex; flex-direction:column;', self.html)
-        self.assertIn('.order-btn:active:not(:disabled) { transform:scale(.9);', self.html)
+        self.assertIn('.order-btn:active:not(:disabled) { transform:scale(.85);', self.html)
         self.assertNotIn('.order-num', self.html)
         # The arrows are the first cell of the row (the far edge in RTL), before
         # the row checkbox; a plain file keeps the empty slot so names align.
@@ -1359,9 +1400,12 @@ class PageControlsTests(unittest.TestCase):
     def test_new_copy_folder_only_takes_the_ticked_rows(self):
         # Creating a folder never force-assigns the whole ungrouped selection.
         self.assertIn('function startNewGroup()', self.html)
-        self.assertIn('let ticked = Array.from(bulkSelectedPaths).map(function(key) {', self.html)
-        self.assertNotIn('let targets = ticked.length ? ticked : Array.from(selectedPaths.keys()).filter',
-                         self.html)
+        start = self.html.index('function startNewGroup()')
+        end = self.html.index('function deleteQueueNode(id)', start)
+        body = self.html[start:end]
+        self.assertIn('queueTree.push(created);', body)
+        self.assertIn('bulkSelectedPaths.clear();', body)
+        self.assertNotIn('movePathsToNode(', body)
         self.assertIn('ثم اسحب العناصر إليه', self.html)
         # An empty created folder is legal and is created on the destination.
         self.assertIn("out.push({dest: rel, paths: []});", self.html)
@@ -1431,7 +1475,8 @@ class PageControlsTests(unittest.TestCase):
         # beside it; the row label already says the list is sorted by date.
         self.assertNotIn('التاريخ (الأحدث أولاً)', self.html)
         self.assertNotIn('التاريخ (الأقدم أولاً)', self.html)
-        self.assertIn('max-width:min(34vw, 130px)', self.html)
+        self.assertIn('max-width:88px', self.html)
+        self.assertIn('max-width:76px', self.html)
 
     def test_page_offers_the_resume_button_and_request(self):
         self.assertIn('id="resumeCopyBtn"', self.html)
