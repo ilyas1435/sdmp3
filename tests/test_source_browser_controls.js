@@ -200,6 +200,52 @@ async function main() {
         })()`);
         assert.deepEqual(reversedRange, data.rangeItems.map(item => item.path), JSON.stringify(reversedRange));
 
+        const modalRange = await evaluate(`(() => {
+            selectedPaths.clear(); excludedPaths.clear(); bulkSelectedPaths.clear(); queueTree = [];
+            rangeSelectionEnabled = false; rangeAnchorPath = '';
+            bulkRangeEnabled = false; bulkRangeAnchorKey = '';
+            setGroupStatus('');
+            const modalItems = ${JSON.stringify(data.rangeItems)};
+            modalItems.forEach(item => selectedPaths.set(item.path, !!item.is_dir));
+            document.getElementById('selectedModal').style.display = 'flex';
+            renderSelectedRows();
+            const list = document.getElementById('selectedList');
+            const boxes = Array.from(list.querySelectorAll('.bulk-item-check'));
+            const button = document.getElementById('bulkRangeBtn');
+            const label = button.textContent;
+            toggleBulkRangeMode();
+            boxes[0].checked = true;
+            boxes[0].dispatchEvent(new Event('change', {bubbles:true}));
+            const afterStart = {
+                selected: bulkSelectedPaths.size,
+                anchor: bulkRangeAnchorKey,
+                text: button.textContent,
+                status: document.getElementById('groupStatusHint').textContent
+            };
+            boxes[2].checked = true;
+            boxes[2].dispatchEvent(new Event('change', {bubbles:true}));
+            return {
+                paths: Array.from(bulkSelectedPaths),
+                visible: boxes.map(box => bulkItemKey(box)),
+                afterStart,
+                text: button.textContent,
+                stableLabel: label === button.textContent,
+                active: button.getAttribute('aria-pressed'),
+                endMarked: boxes[2].closest('.selected-row').classList.contains('bulk-range-anchor'),
+                noSourceHint: !document.getElementById('rangeSelectHint')
+            };
+        })()`);
+        assert.equal(modalRange.afterStart.selected, 0, JSON.stringify(modalRange));
+        assert.equal(modalRange.afterStart.anchor, modalRange.visible[0], JSON.stringify(modalRange));
+        assert.equal(modalRange.afterStart.text, 'مدى', JSON.stringify(modalRange));
+        assert.equal(modalRange.afterStart.status, '', JSON.stringify(modalRange));
+        assert.deepEqual(modalRange.paths, modalRange.visible, JSON.stringify(modalRange));
+        assert.equal(modalRange.text, 'مدى', JSON.stringify(modalRange));
+        assert.equal(modalRange.stableLabel, true, JSON.stringify(modalRange));
+        assert.equal(modalRange.active, 'true', JSON.stringify(modalRange));
+        assert.equal(modalRange.endMarked, true, JSON.stringify(modalRange));
+        assert.equal(modalRange.noSourceHint, true, JSON.stringify(modalRange));
+
         const autocomplete = await evaluate(`(async () => {
             selectedPaths.clear(); excludedPaths.clear(); queueTree = [];
             document.getElementById('selectedModal').style.display = 'flex';

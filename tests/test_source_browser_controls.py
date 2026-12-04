@@ -33,10 +33,26 @@ class SourceBrowserControlsTests(unittest.TestCase):
             child_file.write_bytes(b'track')
 
             range_items = []
-            for name in ('range-a.mp3', 'range-b.mp3', 'range-c.mp3'):
+            for name in ('range-a.mp3', 'range-c.mp3'):
                 path = source / name
                 path.write_bytes(name.encode())
-                range_items.append({'path': str(path), 'name': name, 'is_dir': False})
+            range_items.append({
+                'path': str(source / 'range-a.mp3'),
+                'name': 'range-a.mp3',
+                'is_dir': False,
+            })
+            range_folder = source / 'range-folder'
+            range_folder.mkdir()
+            range_items.append({
+                'path': str(range_folder),
+                'name': 'range-folder',
+                'is_dir': True,
+            })
+            range_items.append({
+                'path': str(source / 'range-c.mp3'),
+                'name': 'range-c.mp3',
+                'is_dir': False,
+            })
 
             destination = Path(temporary) / 'destination'
             (destination / 'Music' / 'Deep').mkdir(parents=True)

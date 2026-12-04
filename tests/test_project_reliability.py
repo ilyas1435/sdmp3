@@ -1357,18 +1357,27 @@ class PageControlsTests(unittest.TestCase):
         self.assertIn("removeBtn.innerHTML = spriteIcon('ico-remove');", self.html)
         self.assertNotIn("removeBtn.textContent = 'إزالة'", self.html)
 
-    def test_bulk_bar_can_remove_the_ticked_rows_with_undo(self):
-        # One tap removes the ticked rows; the undo line keeps the mistake
-        # reversible without a confirm dialog. Undo restores the whole plan
-        # snapshot, so a removed container's children return to their level.
+    def test_bulk_bar_removes_rows_without_a_notice_or_undo(self):
         self.assertIn("data-bulk-act', 'remove'", self.html)
         self.assertIn('function removeBulkSelection(paths)', self.html)
-        self.assertIn('function showQueueUndo(text, action)', self.html)
-        self.assertIn('id="bulkUndo"', self.html)
-        self.assertIn('showQueueUndo(text, function() { restoreSelectionSnapshot(before); });',
-                      self.html)
-        self.assertIn('function selectionSnapshot()', self.html)
-        self.assertIn('function restoreSelectionSnapshot(snapshot)', self.html)
+        self.assertNotIn('function showQueueUndo(', self.html)
+        self.assertNotIn('id="bulkUndo"', self.html)
+        self.assertNotIn("className = 'bulk-undo'", self.html)
+
+    def test_selected_modal_has_touch_range_without_dynamic_text_or_layout_hints(self):
+        self.assertIn("rangeButton.id = 'bulkRangeBtn';", self.html)
+        self.assertIn('function toggleBulkRangeMode(force)', self.html)
+        self.assertIn('function handleBulkRangeCheckbox(input)', self.html)
+        self.assertIn("rangeButton.textContent = 'مدى';", self.html)
+        self.assertNotIn('id="rangeSelectHint"', self.html)
+        self.assertNotIn('اختر العنصر الأول ثم الأخير', self.html)
+        self.assertNotIn('حُددت البداية؛ اضغط العنصر الأخير', self.html)
+
+    def test_selected_modal_hides_routine_status_text_but_keeps_errors(self):
+        self.assertIn("kind === 'warning' || kind === 'error'", self.html)
+        self.assertNotIn("setGroupStatus('اكتب اسماً ثم Enter", self.html)
+        self.assertNotIn("setGroupStatus('Enter يحفظ، Esc يلغي.'", self.html)
+        self.assertIn("setGroupStatus(err, 'warning')", self.html)
 
     def test_every_row_chip_is_an_icon_without_the_word(self):
         # «بدون مجلد» on every row was noise: the dashed chip says it by shape,
@@ -1428,7 +1437,7 @@ class PageControlsTests(unittest.TestCase):
         self.assertIn('queueTree.push(created);', self.html)
         self.assertIn('bulkSelectedPaths.clear();', self.html)
         self.assertNotIn('let ticked = Array.from(bulkSelectedPaths)', self.html)
-        self.assertIn('ثم اسحب العناصر إليه', self.html)
+        self.assertNotIn('ثم اسحب العناصر إليه', self.html)
         # An empty created folder is legal and is created on the destination.
         self.assertIn("out.push({dest: rel, paths: []});", self.html)
 

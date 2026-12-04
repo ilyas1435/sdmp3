@@ -4023,7 +4023,7 @@ HTML_TEMPLATE = """
         .bulk-move .icon { width:16px; height:16px; }
         .bulk-move:hover:not(:disabled) { color:var(--accent-text); }
         .bulk-move:disabled { opacity:.45; cursor:not-allowed; }
-        /* One tap removes every ticked row; the undo line keeps it safe. */
+        /* Bulk controls stay fixed when range mode is toggled. */
         .bulk-remove { width:32px; height:32px; min-height:32px; padding:0; flex:0 0 32px;
             border:0; border-radius:0; background:none; color:var(--text-muted);
             display:inline-flex; align-items:center; justify-content:center; cursor:pointer; }
@@ -4031,10 +4031,15 @@ HTML_TEMPLATE = """
             background:var(--danger-soft); }
         .bulk-remove:disabled { opacity:.45; cursor:not-allowed; }
         .bulk-remove .icon { width:15px; height:15px; }
-        .bulk-undo { display:flex; align-items:center; gap:8px; margin:4px 2px; padding:7px 10px;
-            border:1px solid var(--accent-line); border-radius:9px; background:var(--accent-soft);
-            color:var(--accent-text); font-size:calc(11.5px * var(--font-scale)); }
-        .bulk-undo .btn { margin-inline-start:auto; min-height:30px; padding:4px 10px; }
+        .bulk-range-btn { width:48px; min-width:48px; height:32px; min-height:32px; padding:0 7px;
+            flex:0 0 48px; border:1px solid var(--border); border-radius:7px;
+            background:var(--surface-field); color:var(--text-muted);
+            font-family:inherit; font-size:calc(10.5px * var(--font-scale)); font-weight:600;
+            cursor:pointer; touch-action:manipulation; }
+        .bulk-range-btn.is-active { color:var(--accent-text); border-color:var(--accent);
+            background:var(--accent-soft); }
+        .selected-row.bulk-range-anchor { outline:1px solid var(--accent-line);
+            outline-offset:-1px; background:var(--accent-soft); }
         .selected-row-name { min-width:0; flex:1 1 auto; font-size:calc(13px * var(--font-scale));
             font-weight:500; color:var(--text); }
         .selected-row-icon { width:17px; height:17px; flex:0 0 17px; display:inline-flex;
@@ -4308,7 +4313,6 @@ HTML_TEMPLATE = """
                     <input type="checkbox" id="selectAllBtn" onchange="toggleSelectAllInView()" aria-label="تحديد كل ما هو معروض الآن" title="تحديد كل ما هو معروض الآن في هذا المجلد">
                     <span>الكل</span>
                 </label>
-                <span id="rangeSelectHint" class="range-select-hint" aria-live="polite" style="display:none;"></span>
             </div>
         </div>
         <!-- Search and browsing are one flow: the search row and the optional
@@ -4488,7 +4492,7 @@ HTML_TEMPLATE = """
                     </div>
                 </div>
                 <div class="selected-operation-actions">
-                    <button class="btn btn-outline" style="padding: 6px 10px; border:none; box-shadow: none;" aria-label="إغلاق" onclick="document.getElementById('selectedModal').style.display='none'">
+                    <button class="btn btn-outline" style="padding: 6px 10px; border:none; box-shadow: none;" aria-label="إغلاق" onclick="toggleBulkRangeMode(false); document.getElementById('selectedModal').style.display='none'">
                     <svg class="icon" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
                     </button>
                 </div>
@@ -4501,7 +4505,6 @@ HTML_TEMPLATE = """
         </div>
 
         <div id="bulkBarHost" class="bulk-assign-bar-host"></div>
-        <div id="bulkUndo" class="bulk-undo" role="status" aria-live="polite" style="display:none;"></div>
         <div id="groupStatusHint" class="check-hint" role="status" aria-live="polite" style="display:none;"></div>
         <div id="selectedList" class="selected-list"></div>
     </div>
@@ -5049,6 +5052,8 @@ HTML_TEMPLATE = """
     let selectedPaths = new Map();
     let excludedPaths = new Set();
     let bulkSelectedPaths = new Set();
+    let bulkRangeEnabled = false;
+    let bulkRangeAnchorKey = '';
     let rangeSelectionEnabled = false;
     let rangeAnchorPath = '';
     let groupSuggestionCache = new Map();
@@ -5237,7 +5242,7 @@ HTML_TEMPLATE = """
             return true;
         } catch (_error) {
             if (shouldRefresh !== false) refreshCheckboxStates();
-            setGroupStatus('تعذر قراءة مسار العنصر؛ لم يتغير التحديد.');
+            setGroupStatus('تعذر قراءة مسار العنصر؛ لم يتغير التحديد.', 'warning');
             return false;
         }
     }
@@ -5371,9 +5376,10 @@ HTML_TEMPLATE = """
     function setGroupStatus(text, kind) {
         let el = document.getElementById('groupStatusHint');
         if (!el) return;
-        el.textContent = text || '';
-        el.className = 'check-hint' + (kind ? ' ' + kind : '');
-        el.style.display = text ? 'block' : 'none';
+        let visible = !!text && (kind === 'warning' || kind === 'error');
+        el.textContent = visible ? text : '';
+        el.className = 'check-hint' + (visible ? ' ' + kind : '');
+        el.style.display = visible ? 'block' : 'none';
     }
 
     function queueNodeId() { return nextQueueId++; }
@@ -5716,7 +5722,6 @@ HTML_TEMPLATE = """
         groupRename = {id: created.id, value: created.name};
         renderGroupUI();
         focusQueueRename();
-        setGroupStatus('اكتب اسماً ثم Enter، ثم اسحب العناصر إليه.');
     }
 
     // Deleting never loses anything: a container's children step up exactly
@@ -5725,8 +5730,6 @@ HTML_TEMPLATE = """
         let loc = queueNodeLocation(id);
         if (!loc) return;
         let node = loc.node;
-        let before = selectionSnapshot();
-        let count = (node.children || []).length;
         loc.array.splice.apply(loc.array, [loc.index, 1].concat(node.children || []));
         if (node.kind === 'path') {
             excludePath(node.path);
@@ -5734,12 +5737,6 @@ HTML_TEMPLATE = """
         }
         if (groupRename && groupRename.id === id) groupRename = null;
         refreshCheckboxStates();
-        if (node.kind === 'created') {
-            showQueueUndo('حُذف «' + queueNodeLabel(node) + '»' +
-                (count ? ' وصعد ' + count + ' عنصراً مكانه.' : '.'), function() {
-                restoreSelectionSnapshot(before);
-            });
-        }
     }
 
     function startRenameGroup(id) {
@@ -5748,7 +5745,6 @@ HTML_TEMPLATE = """
         groupRename = {id: id, value: node.name};
         renderSelectedRows();
         focusQueueRename();
-        setGroupStatus('Enter يحفظ، Esc يلغي.');
     }
 
     // تحديد نص إعادة التسمية فور ظهور الحقل ليُستبدل書き込み فوراً.
@@ -5794,7 +5790,7 @@ HTML_TEMPLATE = """
         if (!node) { cancelGroupRename(); return; }
         let name = (groupRename.value || '').trim();
         let err = groupRenameError(name);
-        if (err) { setGroupStatus(err); return; }
+        if (err) { setGroupStatus(err, 'warning'); return; }
         node.name = name;
         groupRename = null;
         renderGroupUI();
@@ -6027,7 +6023,7 @@ HTML_TEMPLATE = """
             let err = groupRenameError(input.value);
             let save = document.querySelector('#selectedList button[data-act="rename-save"]');
             if (save) save.disabled = !!err;
-            setGroupStatus(err || 'Enter يحفظ، Esc يلغي.');
+            setGroupStatus(err, err ? 'warning' : '');
             refreshGroupNameSuggestions(input);
         });
         input.addEventListener('focus', function() { refreshGroupNameSuggestions(input); });
@@ -6071,7 +6067,7 @@ HTML_TEMPLATE = """
                 let err = groupRenameError(name);
                 let save = document.querySelector('#selectedList button[data-act="rename-save"]');
                 if (save) save.disabled = !!err;
-                setGroupStatus(err || 'Enter يحفظ، Esc يلغي.');
+                setGroupStatus(err, err ? 'warning' : '');
                 input.focus();
                 input.setSelectionRange(name.length, name.length);
             });
@@ -6184,19 +6180,8 @@ HTML_TEMPLATE = """
         return true;
     }
 
-    function queueDropName(container) {
-        return container ? queueNodeLabel(container) : 'جذر الوجهة';
-    }
-
     function dropNodeInto(node, container) {
-        let before = serializeQueueNodes(queueTree);
-        if (!moveQueueNode(node, container)) return false;
-        showQueueUndo('نُقل «' + queueNodeLabel(node) + '» إلى «' +
-            queueDropName(container) + '».', function() {
-            queueTree = restoreQueueNodes(before);
-            renderGroupUI();
-        });
-        return true;
+        return moveQueueNode(node, container);
     }
 
     function clearGroupDropTargets() {
@@ -6365,7 +6350,6 @@ HTML_TEMPLATE = """
             return selectedPaths.has(path);
         });
         if (!wanted.length) return false;
-        let before = serializeQueueNodes(queueTree);
         let filled = filledCreatedIds(queueTree);
         let moved = 0;
         wanted.forEach(function(path) {
@@ -6378,11 +6362,6 @@ HTML_TEMPLATE = """
         bulkSelectedPaths.clear();
         renderGroupUI();
         updateBulkSelectionControls();
-        showQueueUndo('نُقل ' + moved + ' عنصر إلى «' +
-            queueDropName(containerNode) + '».', function() {
-            queueTree = restoreQueueNodes(before);
-            renderGroupUI();
-        });
         return true;
     }
 
@@ -6452,6 +6431,68 @@ HTML_TEMPLATE = """
         return paths;
     }
 
+    function bulkItemKey(box) {
+        return box.getAttribute('data-path') || box.getAttribute('data-node-id') || '';
+    }
+
+    function visibleBulkCheckboxes() {
+        let list = document.getElementById('selectedList');
+        return list ? Array.from(list.querySelectorAll('.bulk-item-check'))
+            .filter(function(box) { return box.getClientRects().length > 0; }) : [];
+    }
+
+    function syncBulkRangeAnchor() {
+        let list = document.getElementById('selectedList');
+        if (!list) return;
+        list.querySelectorAll('.bulk-range-anchor').forEach(function(row) {
+            row.classList.remove('bulk-range-anchor');
+        });
+        if (!bulkRangeAnchorKey) return;
+        let box = visibleBulkCheckboxes().find(function(item) {
+            return bulkItemKey(item) === bulkRangeAnchorKey;
+        });
+        let row = box && box.closest('.selected-row');
+        if (row) row.classList.add('bulk-range-anchor');
+    }
+
+    function toggleBulkRangeMode(force) {
+        bulkRangeEnabled = typeof force === 'boolean' ? force : !bulkRangeEnabled;
+        bulkRangeAnchorKey = '';
+        let button = document.getElementById('bulkRangeBtn');
+        if (button) {
+            button.classList.toggle('is-active', bulkRangeEnabled);
+            button.setAttribute('aria-pressed', bulkRangeEnabled ? 'true' : 'false');
+        }
+        syncBulkRangeAnchor();
+    }
+
+    function handleBulkRangeCheckbox(input) {
+        let key = bulkItemKey(input);
+        if (!key) return;
+        let boxes = visibleBulkCheckboxes();
+        let keys = boxes.map(bulkItemKey);
+        if (!bulkRangeAnchorKey || keys.indexOf(bulkRangeAnchorKey) < 0) {
+            bulkRangeAnchorKey = key;
+            input.checked = bulkSelectedPaths.has(key);
+            syncBulkRangeAnchor();
+            return;
+        }
+        let range = SDMP3GroupOps.orderedRange(keys, bulkRangeAnchorKey, key);
+        if (!range.length) {
+            bulkRangeAnchorKey = key;
+            input.checked = bulkSelectedPaths.has(key);
+            syncBulkRangeAnchor();
+            return;
+        }
+        range.forEach(function(itemKey) { bulkSelectedPaths.add(itemKey); });
+        bulkRangeAnchorKey = key;
+        boxes.forEach(function(box) {
+            box.checked = bulkSelectedPaths.has(bulkItemKey(box));
+        });
+        syncBulkRangeAnchor();
+        updateBulkSelectionControls();
+    }
+
     function handleBulkAct(action) {
         let paths = bulkActPaths();
         if (!paths.length) return;
@@ -6482,6 +6523,10 @@ HTML_TEMPLATE = """
         selectedListEl.addEventListener('change', function(e) {
             let input = e.target;
             if (input.classList && input.classList.contains('bulk-item-check')) {
+                if (bulkRangeEnabled) {
+                    handleBulkRangeCheckbox(input);
+                    return;
+                }
                 let key = input.getAttribute('data-path') || input.getAttribute('data-node-id');
                 if (input.checked) bulkSelectedPaths.add(key);
                 else bulkSelectedPaths.delete(key);
@@ -6727,7 +6772,7 @@ HTML_TEMPLATE = """
             if (!missing.length) return;
             missing.forEach(dropMissingPath);
             refreshCheckboxStates();
-            setGroupStatus('أُزيل ' + missing.length + ' عنصراً لأنها لم تعد موجودة.');
+            setGroupStatus('أُزيل ' + missing.length + ' عنصراً لأنها لم تعد موجودة.', 'warning');
         }).catch(function() {});
     }
 
@@ -7474,17 +7519,12 @@ HTML_TEMPLATE = """
             row.classList.remove('range-anchor');
         });
         let button = document.getElementById('rangeSelectBtn');
-        let hint = document.getElementById('rangeSelectHint');
         if (button) {
             button.classList.toggle('is-active', rangeSelectionEnabled);
             button.setAttribute('aria-pressed', rangeSelectionEnabled ? 'true' : 'false');
             button.title = rangeSelectionEnabled
                 ? 'وضع النطاق مفعّل: اختر بداية ثم نهاية'
                 : 'تحديد نطاق باللمس';
-        }
-        if (hint) {
-            hint.textContent = rangeSelectionEnabled ? 'اختر العنصر الأول ثم الأخير لتحديد النطاق بينهما.' : '';
-            hint.style.display = rangeSelectionEnabled ? 'block' : 'none';
         }
     }
 
@@ -7504,8 +7544,6 @@ HTML_TEMPLATE = """
             });
             let anchorRow = cb.closest ? cb.closest('.item-row') : null;
             if (anchorRow) anchorRow.classList.add('range-anchor');
-            let hint = document.getElementById('rangeSelectHint');
-            if (hint) hint.textContent = 'حُددت البداية؛ اضغط العنصر الأخير لإضافة النطاق.';
             return;
         }
         let rangePaths = SDMP3GroupOps.orderedRange(
@@ -7515,14 +7553,12 @@ HTML_TEMPLATE = """
         );
         let visibleByPath = new Map(boxes.map(function(box) { return [box.value, box]; }));
         let historyItems = [];
-        let includedCount = 0;
         for (let path of rangePaths) {
             let box = visibleByPath.get(path);
             if (!box) continue;
             let folder = checkboxIsFolder(box);
             let zip = box.dataset.isZip === '1';
             let included = await includeSourcePath(box.value, folder, false);
-            if (included) includedCount++;
             if (included && searchMode) historyItems.push({
                 path: box.value, name: box.getAttribute('data-name') || '',
                 is_dir: folder, is_zip: zip
@@ -7536,8 +7572,6 @@ HTML_TEMPLATE = """
         if (nextAnchorRow) nextAnchorRow.classList.add('range-anchor');
         if (searchMode) rememberSearchSelection(historyItems);
         refreshCheckboxStates();
-        let hint = document.getElementById('rangeSelectHint');
-        if (hint) hint.textContent = 'تم تحديد ' + includedCount + ' عناصر؛ اختر نهاية أخرى أو أوقف وضع النطاق.';
     }
 
     function selectFolderAsContainer(path) {
@@ -7547,7 +7581,6 @@ HTML_TEMPLATE = """
             .then(function(children) {
                 if (!children.length) {
                     refreshCheckboxStates();
-                    setGroupStatus('المجلد فارغ؛ لا توجد محتويات لاستثنائها.');
                     return false;
                 }
                 // Keep the folder itself selected. Each direct child is an
@@ -7572,7 +7605,7 @@ HTML_TEMPLATE = """
             })
             .catch(function() {
                 refreshCheckboxStates();
-                setGroupStatus('تعذر قراءة محتويات المجلد؛ لم يتغير التحديد.');
+                setGroupStatus('تعذر قراءة محتويات المجلد؛ لم يتغير التحديد.', 'warning');
                 return false;
             })
             .finally(function() {
@@ -8793,6 +8826,7 @@ HTML_TEMPLATE = """
         });
         // يظهر الشريط فقط عندما يوجد شيء في التحديد.
         host.style.display = totalBoxes ? '' : 'none';
+        syncBulkRangeAnchor();
     }
 
     // يبني شريط批量 التحكم في رأس نافذة العناصر المحددة (خارج جزء استعراض
@@ -8834,7 +8868,17 @@ HTML_TEMPLATE = """
         allLabel.appendChild(allCheck);
         allLabel.appendChild(allText);
         allLabel.appendChild(count);
+        let rangeButton = document.createElement('button');
+        rangeButton.type = 'button';
+        rangeButton.id = 'bulkRangeBtn';
+        rangeButton.className = 'bulk-range-btn';
+        rangeButton.textContent = 'مدى';
+        rangeButton.setAttribute('aria-label', 'تحديد نطاق');
+        rangeButton.setAttribute('aria-pressed', 'false');
+        rangeButton.title = 'تحديد نطاق باللمس';
+        rangeButton.onclick = function() { toggleBulkRangeMode(); };
         bar.appendChild(allLabel);
+        bar.appendChild(rangeButton);
         bar.appendChild(moveButton);
         bar.appendChild(removeButton);
         host.appendChild(bar);
@@ -8929,32 +8973,7 @@ HTML_TEMPLATE = """
         bindGroupRenameInput();
     }
 
-    // One undo line serves both mistakes: removing rows and merging folders.
-    // It is not a confirm dialog — the tap stays instant and is still reversible.
-    let bulkUndoTimer = 0;
-    let queueUndoAction = null;
-
-    // A snapshot of the whole plan: undoing a removal has to bring back the
-    // exact tree (a removed container's children stepped up one level, and
-    // rebuild them by hand would lose where they were).
-    function selectionSnapshot() {
-        return {
-            tree: serializeQueueNodes(queueTree),
-            selected: Array.from(selectedPaths.entries()),
-        };
-    }
-
-    function restoreSelectionSnapshot(snapshot) {
-        if (!snapshot) return;
-        selectedPaths = new Map(snapshot.selected.map(function(entry) {
-            return [entry[0], !!entry[1]];
-        }));
-        queueTree = restoreQueueNodes(snapshot.tree);
-        refreshCheckboxStates();
-        updateSelectedTotal(Array.from(selectedPaths.keys()));
-        renderGroupUI();
-    }
-
+    // Bulk removal immediately drops the ticked queue rows.
     function removeBulkSelection(paths) {
         let wanted = (paths || []).filter(function(key) {
             // مفتاح مسار أو معرّف عقدة.
@@ -8963,50 +8982,15 @@ HTML_TEMPLATE = """
             return !!node && node.kind === 'created';
         });
         if (!wanted.length) return;
-        let before = selectionSnapshot();
         bulkSelectedPaths.clear();
         dropFromSelection(wanted);
-        let text = wanted.length === 1
-            ? 'أُزيل عنصر واحد من قائمة النسخ.'
-            : 'أُزيل ' + wanted.length + ' عناصر من قائمة النسخ.';
-        showQueueUndo(text, function() { restoreSelectionSnapshot(before); });
-    }
-
-    function showQueueUndo(text, action) {
-        let box = document.getElementById('bulkUndo');
-        if (!box) return;
-        queueUndoAction = typeof action === 'function' ? action : null;
-        box.innerHTML = '';
-        box.appendChild(queueEl('span', '', text));
-        let undo = queueEl('button', 'btn btn-outline btn-sm', 'تراجع');
-        undo.type = 'button';
-        undo.onclick = runQueueUndo;
-        box.appendChild(undo);
-        box.style.display = 'flex';
-        clearTimeout(bulkUndoTimer);
-        bulkUndoTimer = setTimeout(hideBulkUndo, 8000);
-    }
-
-    function runQueueUndo() {
-        let action = queueUndoAction;
-        hideBulkUndo();
-        if (action) action();
-    }
-
-    function hideBulkUndo() {
-        clearTimeout(bulkUndoTimer);
-        bulkUndoTimer = 0;
-        queueUndoAction = null;
-        let box = document.getElementById('bulkUndo');
-        if (box) { box.style.display = 'none'; box.innerHTML = ''; }
     }
 
     function unselectFromModal(path) {
         dropFromSelection([path]);
     }
 
-    // One row or thirty: the same path, so a bulk removal is a single re-render
-    // and one undo entry instead of N list rebuilds.
+    // One row or thirty: update the tree once instead of rebuilding per item.
     function dropFromSelection(paths) {
         // `excludePath` removes المسار من التحديد؛ تُقلم الشجرة بالعرض التالي،
         // وهو ما يرفع أبناء المجلد المحذوف مستوى واحداً بدلاً من إسقاطهم صامتاً.
@@ -9719,6 +9703,7 @@ HTML_TEMPLATE = """
     function closeSelectedModal(e) {
         if (e.target.id !== 'selectedModal') return;
         e.target.style.display = 'none';
+        toggleBulkRangeMode(false);
         cancelSmartPreview();
     }
 
