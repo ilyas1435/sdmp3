@@ -4005,17 +4005,16 @@ HTML_TEMPLATE = """
            step per tap, because HTML5 drag & drop never fires on a touch screen.
            Plain files are not ordered (a folder keeps DFS + natural sort inside
            it), so they get no arrows. */
-        .order-ctl { display:flex; flex-direction:column; gap:2px; flex-shrink:0; }
+        .order-ctl { display:flex; flex-direction:column; gap:3px; flex-shrink:0; }
         .order-btn { display:inline-flex; align-items:center; justify-content:center;
-            width:24px; height:18px; padding:0; border-radius:5px; cursor:pointer;
+            width:28px; height:24px; padding:0; border-radius:6px; cursor:pointer;
             background:var(--surface-card-2); border:1px solid var(--border);
             color:var(--text);
-            transition:transform .1s ease, background .1s ease, border-color .1s ease, color .1s ease;
+            transition:transform .12s ease, background .12s ease, border-color .12s ease, color .12s ease;
             touch-action: manipulation; }
         .order-btn:hover:not(:disabled) { border-color:var(--accent); color:var(--accent-text); }
-        .order-btn:active:not(:disabled) { transform:scale(.88); background:var(--accent-soft);
-            border-color:var(--accent); color:var(--accent-text); }
-        .order-btn .icon { width:10px; height:10px; }
+        .order-btn:active:not(:disabled) { transform:scale(.85); background:var(--accent); border-color:var(--accent); color:var(--on-accent); }
+        .order-btn .icon { width:12px; height:12px; }
         .order-btn:disabled { opacity:.3; cursor:not-allowed; }
         /* A row that just changed place flashes once, so the eye follows it. */
         .selected-row.is-moved { animation:orderFlash .5s ease-out; }
