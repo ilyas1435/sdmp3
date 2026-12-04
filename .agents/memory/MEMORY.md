@@ -3,3 +3,4 @@
 - [Saved-operation recovery](saved-operation-recovery.md) — skip unavailable sources without rejecting the preset; verify the real load button and selection state.
 - [Source folder container selection](source-selection-semantics.md) — exclude only immediate children to preserve an empty selected folder without recursively scanning slow Android storage.
 - [Nested archive behavior](nested-archive-contract.md) — supported archives inside archives must be unpacked, never silently left as compressed files.
+- [Touch toggle feedback](touch-toggle-feedback.md) — sticky phone hover must not make an inactive control look enabled; verify appearance as well as state.

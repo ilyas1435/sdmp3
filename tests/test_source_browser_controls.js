@@ -72,6 +72,36 @@ async function main() {
         await send('Runtime.enable');
         await send('Page.navigate', {url: process.env.SDMP3_TEST_URL});
         await waitFor("document.readyState === 'complete' && typeof handleSourceCheckboxChange === 'function'");
+        await send('Emulation.setDeviceMetricsOverride', {
+            width:402, height:874, deviceScaleFactor:1, mobile:true
+        });
+        await send('Emulation.setTouchEmulationEnabled', {enabled:true, maxTouchPoints:1});
+        const rangePoint = await evaluate(`(() => {
+            const rect = document.getElementById('rangeSelectBtn').getBoundingClientRect();
+            return {x:rect.x + rect.width / 2, y:rect.y + rect.height / 2};
+        })()`);
+        const tapRange = async () => {
+            await send('Input.dispatchTouchEvent', {type:'touchStart', touchPoints:[rangePoint]});
+            await send('Input.dispatchTouchEvent', {type:'touchEnd', touchPoints:[]});
+            await delay(100);
+        };
+        const inactiveRangeBackground = await evaluate(
+            "getComputedStyle(document.getElementById('rangeSelectBtn')).backgroundColor");
+        await tapRange();
+        assert.equal(await evaluate('rangeSelectionEnabled'), true);
+        await tapRange();
+        const rangeOff = await evaluate(`({
+            enabled:rangeSelectionEnabled,
+            pressed:document.getElementById('rangeSelectBtn').getAttribute('aria-pressed'),
+            active:document.getElementById('rangeSelectBtn').classList.contains('is-active'),
+            label:document.getElementById('rangeSelectBtn').textContent.trim(),
+            background:getComputedStyle(document.getElementById('rangeSelectBtn')).backgroundColor
+        })`);
+        assert.equal(rangeOff.enabled, false, JSON.stringify(rangeOff));
+        assert.equal(rangeOff.pressed, 'false', JSON.stringify(rangeOff));
+        assert.equal(rangeOff.active, false, JSON.stringify(rangeOff));
+        assert.equal(rangeOff.label, '', JSON.stringify(rangeOff));
+        assert.equal(rangeOff.background, inactiveRangeBackground, JSON.stringify(rangeOff));
 
         const data = JSON.parse(process.env.SDMP3_SOURCE_CASE);
         const parentMarkup = await evaluate(
@@ -220,7 +250,7 @@ async function main() {
             const afterStart = {
                 selected: bulkSelectedPaths.size,
                 anchor: bulkRangeAnchorKey,
-                text: button.textContent,
+                text: button.textContent.trim(),
                 status: document.getElementById('groupStatusHint').textContent
             };
             boxes[2].checked = true;
@@ -229,7 +259,7 @@ async function main() {
                 paths: Array.from(bulkSelectedPaths),
                 visible: boxes.map(box => bulkItemKey(box)),
                 afterStart,
-                text: button.textContent,
+                text: button.textContent.trim(),
                 stableLabel: label === button.textContent,
                 active: button.getAttribute('aria-pressed'),
                 endMarked: boxes[2].closest('.selected-row').classList.contains('bulk-range-anchor'),
@@ -238,14 +268,47 @@ async function main() {
         })()`);
         assert.equal(modalRange.afterStart.selected, 0, JSON.stringify(modalRange));
         assert.equal(modalRange.afterStart.anchor, modalRange.visible[0], JSON.stringify(modalRange));
-        assert.equal(modalRange.afterStart.text, 'مدى', JSON.stringify(modalRange));
+        assert.equal(modalRange.afterStart.text, '', JSON.stringify(modalRange));
         assert.equal(modalRange.afterStart.status, '', JSON.stringify(modalRange));
         assert.deepEqual(modalRange.paths, modalRange.visible, JSON.stringify(modalRange));
-        assert.equal(modalRange.text, 'مدى', JSON.stringify(modalRange));
+        assert.equal(modalRange.text, '', JSON.stringify(modalRange));
         assert.equal(modalRange.stableLabel, true, JSON.stringify(modalRange));
         assert.equal(modalRange.active, 'true', JSON.stringify(modalRange));
         assert.equal(modalRange.endMarked, true, JSON.stringify(modalRange));
         assert.equal(modalRange.noSourceHint, true, JSON.stringify(modalRange));
+
+        const exclusionsClosed = await evaluate(`(() => {
+            selectedPaths.clear(); excludedPaths.clear(); queueTree = [];
+            selectedPaths.set(${JSON.stringify(data.container)}, true);
+            excludedPaths.add(${JSON.stringify(data.childFile)});
+            excludedPaths.add(${JSON.stringify(data.childFolder)});
+            selectedExclusionsOpen = false;
+            renderSelectedRows();
+            const details = document.getElementById('selectedExclusions');
+            return {open:details.open, rows:details.querySelectorAll('.excluded-compact-row').length,
+                count:details.querySelector('summary').textContent,
+                icon:!!document.querySelector('#bulkRangeBtn svg')};
+        })()`);
+        assert.equal(exclusionsClosed.open, false);
+        assert.equal(exclusionsClosed.rows, 0);
+        assert(exclusionsClosed.count.includes('(2)'), JSON.stringify(exclusionsClosed));
+        assert.equal(exclusionsClosed.icon, true);
+        await evaluate("document.querySelector('#selectedExclusions summary').click()");
+        await waitFor("document.querySelectorAll('.excluded-compact-row').length === 2");
+        const compactRows = await evaluate(`(() => {
+            const row = document.querySelector('.excluded-compact-row');
+            return {height:row.getBoundingClientRect().height,
+                restoreHeight:row.querySelector('button').getBoundingClientRect().height};
+        })()`);
+        assert(compactRows.height <= 40, JSON.stringify(compactRows));
+        assert(compactRows.restoreHeight <= 30, JSON.stringify(compactRows));
+        await evaluate("document.querySelector('.excluded-restore').click()");
+        await waitFor(`!excludedPaths.has(${JSON.stringify(data.childFile)})`);
+        assert.equal(await evaluate("document.getElementById('selectedExclusions').open"), true);
+        await evaluate("document.querySelector('#selectedExclusions summary').click()");
+        await delay(50);
+        await evaluate("renderSelectedRows()");
+        assert.equal(await evaluate("document.getElementById('selectedExclusions').open"), false);
 
         const autocomplete = await evaluate(`(async () => {
             selectedPaths.clear(); excludedPaths.clear(); queueTree = [];

@@ -3448,12 +3448,15 @@ HTML_TEMPLATE = """
         .section-controls .select-all-check input { appearance:auto; width:16px; height:16px;
             padding:0; margin:0; accent-color:var(--accent); flex:0 0 16px; cursor:pointer; }
         .range-select-btn { display:inline-flex; align-items:center; justify-content:center; gap:4px;
-            min-height:30px; padding:0 8px; border:1px solid var(--field-line); border-radius:9px;
+            width:32px; min-width:32px; min-height:32px; padding:0; border:1px solid var(--field-line); border-radius:9px;
             background:var(--surface-field); color:var(--text-muted); cursor:pointer;
             font-size:calc(10px * var(--font-scale)); font-weight:600; white-space:nowrap; }
         .range-select-btn .icon { width:14px; height:14px; }
-        .range-select-btn:hover, .range-select-btn.is-active {
+        .range-select-btn.is-active {
             border-color:var(--accent-line); background:var(--accent-soft); color:var(--accent-text); }
+        @media (hover:hover) and (pointer:fine) {
+            .range-select-btn:hover:not(.is-active) { border-color:var(--accent-line); }
+        }
         .range-select-hint { flex-basis:100%; text-align:end; color:var(--accent-text);
             font-size:calc(10px * var(--font-scale)); line-height:1.3; padding-inline-end:4px; }
         .search-speed-chip { display:inline-flex; align-items:center; gap:2px; flex:0 0 auto;
@@ -4148,13 +4151,29 @@ HTML_TEMPLATE = """
             background:var(--danger-soft); }
         .bulk-remove:disabled { opacity:.45; cursor:not-allowed; }
         .bulk-remove .icon { width:15px; height:15px; }
-        .bulk-range-btn { width:48px; min-width:48px; height:32px; min-height:32px; padding:0 7px;
-            flex:0 0 48px; border:1px solid var(--border); border-radius:7px;
+        .bulk-range-btn { display:inline-flex; align-items:center; justify-content:center;
+            width:32px; min-width:32px; height:32px; min-height:32px; padding:0;
+            flex:0 0 32px; border:1px solid var(--border); border-radius:7px;
             background:var(--surface-field); color:var(--text-muted);
             font-family:inherit; font-size:calc(10.5px * var(--font-scale)); font-weight:600;
             cursor:pointer; touch-action:manipulation; }
         .bulk-range-btn.is-active { color:var(--accent-text); border-color:var(--accent);
             background:var(--accent-soft); }
+        .bulk-range-btn .icon { width:16px; height:16px; }
+        .selected-exclusions { margin-top:10px; border-top:1px solid var(--warning-line); padding-top:5px; }
+        .selected-exclusions > summary { display:flex; align-items:center; gap:6px; min-height:32px;
+            cursor:pointer; list-style:none; color:var(--warning); font-size:calc(11px * var(--font-scale)); }
+        .selected-exclusions > summary::-webkit-details-marker { display:none; }
+        .selected-exclusions .excluded-chevron { width:13px; height:13px; flex-shrink:0; }
+        .selected-exclusions[open] > summary .excluded-chevron { transform:rotate(90deg); }
+        .excluded-compact-list { display:flex; flex-direction:column; gap:3px; }
+        .excluded-compact-row { display:flex; align-items:center; gap:7px; min-height:32px;
+            padding:3px 7px; border-radius:6px; background:var(--warning-soft); }
+        .excluded-compact-name { flex:1; min-width:0; color:var(--text-muted);
+            font-size:calc(11px * var(--font-scale)); }
+        .excluded-restore { flex-shrink:0; min-height:26px; padding:2px 7px; border-radius:5px;
+            border:1px solid var(--warning-line); background:transparent; color:var(--warning);
+            font:inherit; font-size:calc(10px * var(--font-scale)); cursor:pointer; }
         .selected-row.bulk-range-anchor { outline:1px solid var(--accent-line);
             outline-offset:-1px; background:var(--accent-soft); }
         .selected-row-name { min-width:0; flex:1 1 auto; font-size:calc(13px * var(--font-scale));
@@ -4424,7 +4443,6 @@ HTML_TEMPLATE = """
                         <path d="M3 17v3a1 1 0 0 0 1 1h3"></path><path d="M21 17v3a1 1 0 0 1-1 1h-3"></path>
                         <path d="M8 8h8M8 12h8M8 16h5"></path>
                     </svg>
-                    <span>مدى</span>
                 </button>
                 <label class="select-all-check" style="display:flex; align-items:center; cursor:pointer;">
                     <input type="checkbox" id="selectAllBtn" onchange="toggleSelectAllInView()" aria-label="تحديد كل ما هو معروض الآن" title="تحديد كل ما هو معروض الآن في هذا المجلد">
@@ -5173,6 +5191,7 @@ HTML_TEMPLATE = """
     let bulkRangeEnabled = false;
     let bulkRangeAnchorKey = '';
     let rangeSelectionEnabled = false;
+    let selectedExclusionsOpen = false;
     let rangeAnchorPath = '';
     let groupSuggestionCache = new Map();
     let groupSuggestionRequests = new Map();
@@ -8933,6 +8952,7 @@ HTML_TEMPLATE = """
     }
 
     async function openSelectedModal() {
+        selectedExclusionsOpen = false;
         let modal = document.getElementById('selectedModal');
         modal.style.display = 'flex';
 
@@ -9054,10 +9074,10 @@ HTML_TEMPLATE = """
         let rangeButton = document.createElement('button');
         rangeButton.type = 'button';
         rangeButton.id = 'bulkRangeBtn';
-        rangeButton.className = 'bulk-range-btn';
-        rangeButton.textContent = 'مدى';
+        rangeButton.className = 'bulk-range-btn' + (bulkRangeEnabled ? ' is-active' : '');
+        rangeButton.innerHTML = document.querySelector('#rangeSelectBtn svg').outerHTML;
         rangeButton.setAttribute('aria-label', 'تحديد نطاق');
-        rangeButton.setAttribute('aria-pressed', 'false');
+        rangeButton.setAttribute('aria-pressed', bulkRangeEnabled ? 'true' : 'false');
         rangeButton.title = 'تحديد نطاق باللمس';
         rangeButton.onclick = function() { toggleBulkRangeMode(); };
         bar.appendChild(allLabel);
@@ -9127,29 +9147,39 @@ HTML_TEMPLATE = """
         }
 
         if (excludedPaths.size > 0) {
-            let head = document.createElement('div');
-            head.style.cssText = 'margin:12px 0 2px; font-size:calc(13px * var(--font-scale)); color:var(--warning); font-weight:500;';
-            head.textContent = 'عناصر مستثناة (' + excludedPaths.size + '):';
-            list.appendChild(head);
-            Array.from(excludedPaths).forEach(function(path) {
-                let itemName = path.split('/').filter(Boolean).pop() || path;
-                let row = document.createElement('div');
-                row.className = 'selected-row';
-                row.style.cssText = 'background: var(--warning-soft); border-style: dashed; border-color: var(--warning-line);';
-                let nameEl = document.createElement('div');
-                nameEl.className = 'truncate-text';
-                nameEl.style.cssText = 'font-size:calc(13px * var(--font-scale)); color:var(--danger-ink); flex:1; min-width:0;';
-                nameEl.title = path;
-                nameEl.textContent = itemName;
-                let addBtn = document.createElement('button');
-                addBtn.className = 'btn btn-outline';
-                addBtn.style.cssText = 'padding: 6px 10px; font-size: calc(12px * var(--font-scale)); flex-shrink: 0;';
-                addBtn.textContent = 'إرجاع';
-                addBtn.onclick = function() { reincludeFromModal(path, false); };
-                row.appendChild(nameEl);
-                row.appendChild(addBtn);
-                list.appendChild(row);
+            let details = queueEl('details', 'selected-exclusions');
+            details.id = 'selectedExclusions';
+            details.open = selectedExclusionsOpen;
+            let summary = queueEl('summary');
+            summary.innerHTML = spriteIcon('ico-chevron-right');
+            summary.querySelector('svg').classList.add('excluded-chevron');
+            summary.appendChild(document.createTextNode('عناصر مستثناة (' + excludedPaths.size + ')'));
+            details.appendChild(summary);
+            let rows = queueEl('div', 'excluded-compact-list');
+            details.appendChild(rows);
+            function fillExcludedRows() {
+                if (rows.childElementCount) return;
+                Array.from(excludedPaths).forEach(function(path) {
+                    let row = queueEl('div', 'excluded-compact-row');
+                    let name = queueEl('span', 'truncate-text excluded-compact-name',
+                        path.split('/').filter(Boolean).pop() || path);
+                    name.title = path;
+                    let restore = queueEl('button', 'excluded-restore', 'إرجاع');
+                    restore.type = 'button';
+                    restore.setAttribute('aria-label', 'إرجاع ' + name.textContent);
+                    restore.onclick = function() { reincludeFromModal(path, false); };
+                    row.appendChild(name);
+                    row.appendChild(restore);
+                    rows.appendChild(row);
+                });
+            }
+            details.addEventListener('toggle', function() {
+                if (!details.isConnected) return;
+                selectedExclusionsOpen = details.open;
+                if (details.open) fillExcludedRows();
             });
+            if (details.open) fillExcludedRows();
+            list.appendChild(details);
         }
         updateBulkSelectionControls();
         list.scrollTop = keepScroll;
