@@ -3311,12 +3311,12 @@ HTML_TEMPLATE = """
            beneath. Search sits directly above the results. */
         .browser-head { border:1px solid var(--field-line); border-bottom:0; border-radius:10px 10px 0 0;
             background:var(--surface-field); }
-        /* قائمة الترتيب بجانب العنوان: بسيطة وخفيفة، بلا كلمة "ترتيب حسب". */
-        .section-controls { align-items:center; gap:10px; }
+        /* قائمة الترتيب بجانب العنوان: قصيرة وملاصقة. */
+        .section-controls { align-items:center; gap:6px; flex-wrap:nowrap; }
         .browser-sort-select { background:var(--bg); color:var(--text);
-            border:1px solid var(--border); border-radius:6px; padding:3px 8px;
-            font-size:calc(11px * var(--font-scale)); min-width:0;
-            max-width:min(34vw, 130px); height:26px; cursor:pointer; }
+            border:1px solid var(--border); border-radius:6px; padding:2px 6px;
+            font-size:calc(11px * var(--font-scale)); line-height:1.2; min-width:0;
+            width:auto; max-width:100px; height:24px; min-height:24px; cursor:pointer; }
         .section-controls .select-all-check input { width:18px; height:18px;
             margin:0; accent-color:var(--accent); flex-shrink:0; }
         .section-controls .select-all-check { font-size:0; } /*只有 checkbox, لا كلمة*/
@@ -4238,19 +4238,16 @@ HTML_TEMPLATE = """
     <section class="section">
         <div class="section-head">
             <svg class="icon" viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>
-            <h2 class="section-title">متصفح الملفات</h2>
-            <span id="searchSpeedBadge" class="section-kicker" style="color:var(--accent-text);">
-                <svg class="icon" style="width:12px;height:12px;" viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg> فوري
-            </span>
-            <div class="section-controls" style="margin-inline-start:auto; display:flex; align-items:center; gap:8px;">
-                <select id="sourceSort" class="browser-sort-select">
-                    <option value="name">الاسم</option>
-                    <option value="date_desc">الأحدث أولاً</option>
-                    <option value="date_asc">الأقدم أولاً</option>
-                </select>
+            <h2 class="section-title" style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;">متصفح الملفات<span id="searchSpeedBadge" class="search-speed-chip" title="بحث فوري"><svg class="icon" viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>فوري</span></h2>
+            <div class="section-controls" style="margin-inline-start:auto; display:flex; align-items:center;">
                 <label class="select-all-check" style="display:flex; align-items:center; cursor:pointer;">
                     <input type="checkbox" id="selectAllBtn" onclick="toggleSelectAllInView()" aria-label="تحديد كل ما هو معروض الآن" title="تحديد كل ما هو معروض الآن في هذا المجلد">
                 </label>
+                <select id="sourceSort" class="browser-sort-select" aria-label="ترتيب الملفات">
+                    <option value="name">الاسم</option>
+                    <option value="date_desc">الأحدث</option>
+                    <option value="date_asc">الأقدم</option>
+                </select>
             </div>
         </div>
         <!-- Search and browsing are one flow: the search row and the optional
@@ -6209,6 +6206,22 @@ HTML_TEMPLATE = """
         bulkBarHostEl.addEventListener('click', function(e) {
             let action = e.target.closest ? e.target.closest('[data-bulk-act]') : null;
             if (action) handleBulkAct(action);
+        });
+        bulkBarHostEl.addEventListener('change', function(e) {
+            let input = e.target;
+            if (input && input.id === 'bulkSelectAll') {
+                selectedPaths.forEach(function(_isDir, path) {
+                    if (input.checked) bulkSelectedPaths.add(path);
+                    else bulkSelectedPaths.delete(path);
+                });
+                document.getElementById('selectedList').querySelectorAll('.bulk-item-check').forEach(function(box) {
+                    let key = box.getAttribute('data-path') || box.getAttribute('data-node-id');
+                    if (input.checked) bulkSelectedPaths.add(key);
+                    else bulkSelectedPaths.delete(key);
+                    box.checked = input.checked;
+                });
+                updateBulkSelectionControls();
+            }
         });
     }
 
@@ -8296,6 +8309,22 @@ HTML_TEMPLATE = """
         if (host.querySelector('.bulk-assign-bar')) return;
         let bar = document.createElement('div');
         bar.className = 'bulk-assign-bar';
+        let moveButton = document.createElement('button');
+        moveButton.type = 'button';
+        moveButton.className = 'bulk-move';
+        moveButton.setAttribute('data-bulk-act', 'assign');
+        moveButton.setAttribute('aria-label', 'نقل المحدد إلى مجلد');
+        moveButton.title = 'نقل المحدد إلى مجلد';
+        moveButton.innerHTML = spriteIcon('ico-folder-in') +
+            '<span>نقل إلى…</span>';
+        moveButton.style.marginInlineStart = 'auto';
+        let removeButton = document.createElement('button');
+        removeButton.type = 'button';
+        removeButton.className = 'bulk-remove';
+        removeButton.setAttribute('data-bulk-act', 'remove');
+        removeButton.setAttribute('aria-label', 'إزالة المحدد من قائمة النسخ');
+        removeButton.title = 'إزالة المحدد من قائمة النسخ';
+        removeButton.innerHTML = spriteIcon('ico-remove');
         let allLabel = document.createElement('label');
         allLabel.className = 'bulk-select-all';
         let allCheck = document.createElement('input');
@@ -8310,26 +8339,9 @@ HTML_TEMPLATE = """
         allLabel.appendChild(allCheck);
         allLabel.appendChild(allText);
         allLabel.appendChild(count);
-        // One move control: «نقل إلى…» opens the same sheet the row chip opens,
-        // and that sheet starts with «بدون مجلد» for the root.
-        let moveButton = document.createElement('button');
-        moveButton.type = 'button';
-        moveButton.className = 'bulk-move';
-        moveButton.setAttribute('data-bulk-act', 'assign');
-        moveButton.setAttribute('aria-label', 'نقل المحدد إلى مجلد');
-        moveButton.title = 'نقل المحدد إلى مجلد';
-        moveButton.innerHTML = spriteIcon('ico-folder-in') +
-            '<span>نقل إلى…</span>';
-        let removeButton = document.createElement('button');
-        removeButton.type = 'button';
-        removeButton.className = 'bulk-remove';
-        removeButton.setAttribute('data-bulk-act', 'remove');
-        removeButton.setAttribute('aria-label', 'إزالة المحدد من قائمة النسخ');
-        removeButton.title = 'إزالة المحدد من قائمة النسخ';
-        removeButton.innerHTML = spriteIcon('ico-remove');
-        bar.appendChild(allLabel);
         bar.appendChild(moveButton);
         bar.appendChild(removeButton);
+        bar.appendChild(allLabel);
         host.appendChild(bar);
     }
 
