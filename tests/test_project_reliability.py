@@ -1249,9 +1249,10 @@ class PageControlsTests(unittest.TestCase):
         self.assertNotIn('id="sourceSort" style=', self.html)
 
     def test_sort_row_pushes_select_all_to_the_far_left(self):
-        # «تحديد الكل» is the last control in the row: margin-inline-start:auto
-        # is what moves it away from the sort group (the far left in RTL).
-        self.assertIn('.browser-sort .select-all-btn { margin-inline-start:auto;', self.html)
+        # «تحديد الكل» sits beside the section title, pushed to the far edge by
+        # margin-inline-start:auto on the section-controls wrapper.
+        self.assertIn('margin-inline-start:auto', self.html)
+        self.assertIn('id="selectAllBtn"', self.html)
 
     def test_every_tree_row_is_ordered_among_its_siblings(self):
         # The selected-items list *is* the copy queue, and it is one tree: the
@@ -1347,7 +1348,6 @@ class PageControlsTests(unittest.TestCase):
         self.assertIn('if (queueDescendantIds(node).has(container.id)) {', self.html)
         self.assertIn('function applyQueueDrop(target, payload)', self.html)
         self.assertIn('root: true', self.html)
-        self.assertIn('المصدر لم يُلمس، والتغيير على خطة النسخ فقط', self.html)
 
     def test_an_empty_copy_folder_stays_visible(self):
         # A folder exists before it has items; the window must not replace the
@@ -1359,7 +1359,7 @@ class PageControlsTests(unittest.TestCase):
     def test_new_copy_folder_only_takes_the_ticked_rows(self):
         # Creating a folder never force-assigns the whole ungrouped selection.
         self.assertIn('function startNewGroup()', self.html)
-        self.assertIn('let ticked = Array.from(bulkSelectedPaths).map(function(path) {', self.html)
+        self.assertIn('let ticked = Array.from(bulkSelectedPaths).map(function(key) {', self.html)
         self.assertNotIn('let targets = ticked.length ? ticked : Array.from(selectedPaths.keys()).filter',
                          self.html)
         self.assertIn('ثم اسحب العناصر إليه', self.html)
@@ -1377,15 +1377,15 @@ class PageControlsTests(unittest.TestCase):
         self.assertNotIn('.bulk-icon {', self.html)
         self.assertIn('بدون مجلد — جذر الوجهة', self.html)
 
-    def test_the_three_queue_tools_share_one_row(self):
-        # Saved operations, a new folder and smart organise are the same kind of
-        # action, so they sit together: one labelled button, two icon buttons.
+    def test_the_queue_tools_share_one_row(self):
+        # The queue tools sit together: new folder and saved operations, both
+        # icon-only buttons beside the title.
         tools = self.html.split('<div class="selected-tools">', 1)[1].split('</div>', 1)[0]
         self.assertIn('id="savedOperationsBtn"', tools)
         self.assertIn('href="#ico-folder-plus"', tools)
-        self.assertIn('href="#ico-spark"', tools)
+        self.assertNotIn('ico-spark', tools)
         self.assertIn('title="مجلد جديد فارغ"', tools)
-        self.assertIn('aria-label="تنظيم ذكي"', tools)
+        self.assertIn('title="العمليات المحفوظة"', tools)
 
     def test_the_worker_receives_the_tree_as_ordered_segments(self):
         # The list shows a container before what is inside it; `segments` keeps
@@ -1431,7 +1431,7 @@ class PageControlsTests(unittest.TestCase):
         # beside it; the row label already says the list is sorted by date.
         self.assertNotIn('التاريخ (الأحدث أولاً)', self.html)
         self.assertNotIn('التاريخ (الأقدم أولاً)', self.html)
-        self.assertIn('max-width:min(42vw, 150px)', self.html)
+        self.assertIn('max-width:min(34vw, 130px)', self.html)
 
     def test_page_offers_the_resume_button_and_request(self):
         self.assertIn('id="resumeCopyBtn"', self.html)

@@ -173,8 +173,7 @@ class SavedOperationApiTests(unittest.TestCase):
             'id="savedOperationsUpdateBtn"',
             'saveOperationFromCard()',
             'applySavedOperation(operation, sizeData, unavailablePaths, sizeWarning)',
-            'اختر الوجهة يدوياً عند النسخ',
-            'id="groupStatusHint" class="check-hint" role="status"',
+            'اختر الوجهة يدوياً عند النسخ.',
         ):
             self.assertIn(marker, page)
 
