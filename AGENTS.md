@@ -291,9 +291,15 @@ progress, stay cancellable and be reported like any other transfer.
 - **Every `.zip` file in the planned tree expands**, not only top-level
   selections: an archive inside a selected folder becomes
   `<destination>/<folder>/<archive>/` exactly as if it had been selected
-  directly. A zip *inside* an archive is still written as a file (extraction is
-  one level), and a folder named `x.zip` is still a folder. `plan_transfer`
-  emits the same `('dir', folder)` + `('zip', folder)` pair at any depth.
+  directly. A ZIP inside an archive recursively expands into its own basename
+  folder too; a real source folder named `x.zip` stays a folder. The bounded
+  traversal and nested-container temporary storage live in `sdmp3_archives.py`.
+  Only nested ZIP containers are spooled (small ones in RAM, larger ones in the
+  phone's temporary storage); final leaves stream straight to the destination.
+  Planning and copying use the same traversal, so totals count final leaves,
+  not compressed containers. Never use repeated backward seeks on ZipExtFile:
+  those repeatedly decompress the enclosing archive. Keep cancellation,
+  temporary-file cleanup, depth/member limits and name-collision checks intact.
 - `verify` size-checks the members like any planned file. With `verify_content`
   they are size-only (`size_only=zip_targets`) — there is no source file to hash,
   and reporting that as a mismatch would be a lie.
@@ -1103,7 +1109,8 @@ A `jocReviewTxt` checkbox (in الإعدادات › الفهرس) defers txt-do
   `copy_thread_task(..., resume=True)` re-plans, removes no completed file,
   skips a `kind=='file'` only if destination size matches **and** — with
   `verify_content` — source and destination SHA-256 match, never trusts old
-  counters, always re-runs `kind=='zip'`, still deletes partial files, runs
+  counters, checks ZIP leaves at every depth and skips matching sizes (also CRC
+  in content-resume mode), still deletes partial files, runs
   `sync_with_heartbeat`, then `verify_copied_files` on **every** planned file,
   and only then runs `auto_spoof`. No byte-level resume, no checkpoint manifest,
   no parallel copying. `copied_bytes` counts bytes written on this run.

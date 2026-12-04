@@ -2,3 +2,4 @@
 - [Version increments](version-increments.md) — after version 3.0, use major.minor only and increment the minor number per completed update.
 - [Saved-operation recovery](saved-operation-recovery.md) — skip unavailable sources without rejecting the preset; verify the real load button and selection state.
 - [Source folder container selection](source-selection-semantics.md) — exclude only immediate children to preserve an empty selected folder without recursively scanning slow Android storage.
+- [Nested archive behavior](nested-archive-contract.md) — supported archives inside archives must be unpacked, never silently left as compressed files.

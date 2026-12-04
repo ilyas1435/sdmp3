@@ -21,6 +21,7 @@ import zipfile
 import zlib
 from concurrent.futures import ThreadPoolExecutor, wait as futures_wait
 from collections import deque
+from contextlib import closing
 from werkzeug.exceptions import HTTPException
 from flask import Flask, render_template_string, request, jsonify, send_file
 
@@ -47,6 +48,7 @@ from sdmp3_fonts import (DEFAULT_FONT, DEFAULT_FONT_SIZE, FONT_SIZES,
                          font_face_css, font_ids, font_scale, font_size_ids,
                          font_stack, get_font, catalog as font_catalog)
 from sdmp3_version import validate_version
+from sdmp3_archives import ZipArchiveError, iter_zip_files
 
 try:
     import edge_tts
@@ -1299,10 +1301,6 @@ ZIP_SUFFIX = '.zip'
 ZIP_JUNK_NAMES = frozenset({'.ds_store', 'thumbs.db', 'desktop.ini'})
 
 
-class ZipArchiveError(RuntimeError):
-    """A ZIP that cannot be extracted safely or at all (already user-facing)."""
-
-
 def looks_like_zip(path):
     """Cheap suffix test. No stat: the route must not add a round-trip per path."""
     return str(path).lower().endswith(ZIP_SUFFIX)
@@ -1390,6 +1388,15 @@ def zip_member_target(dest_dir, rel_name):
     return target
 
 
+def zip_file_entries(zf, cancel_check=None, on_progress=None, on_directory=None):
+    """Stream final leaves, expanding ZIP containers at every nesting level."""
+    def check_cancel():
+        if cancel_check and cancel_check():
+            raise TransferCancelled()
+    return iter_zip_files(zf, zip_member_infos, check_cancel,
+                          on_progress, on_directory)
+
+
 def copy_stream_sequential(reader, dst, cancel_check=None, on_bytes=None):
     """Write a readable stream (one ZIP member) to `dst` front-to-back.
 
@@ -1402,7 +1409,8 @@ def copy_stream_sequential(reader, dst, cancel_check=None, on_bytes=None):
     destroy = False
     written = 0
     try:
-        dst_fd = os.open(dst, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
+        dst_fd = os.open(dst, os.O_WRONLY | os.O_CREAT | os.O_TRUNC
+                         | getattr(os, 'O_NOFOLLOW', 0), 0o644)
         _advise_sequential(dst_fd)
         while True:
             if cancel_check is not None and cancel_check():
@@ -1504,7 +1512,8 @@ def _remove_if_empty_dir(path):
 
 def extract_zip_to_dest(zip_path, dest_dir, cancel_check=None, on_progress=None,
                         on_bytes=None, retry_budget=None, on_member=None,
-                        resume=False, verify_content=False, on_skip=None):
+                        resume=False, verify_content=False, on_skip=None,
+                        expected_total=None):
     """Unpack one archive straight into `dest_dir`: one write pass, no staging.
 
     Members are written in natural order, so the FAT directory-entry order (what
@@ -1522,56 +1531,68 @@ def extract_zip_to_dest(zip_path, dest_dir, cancel_check=None, on_progress=None,
     """
     dest_dir = os.path.normpath(dest_dir)
     try:
+        if os.path.islink(dest_dir):
+            raise ZipArchiveError('مجلد فك الضغط رابط رمزي؛ اختر وجهة آمنة')
         with zipfile.ZipFile(zip_path, 'r') as zf:
-            members = zip_member_infos(zf)
-            if not members:
-                return 0, 0
             run_with_retries(os.makedirs, dest_dir, exist_ok=True,
                              _cancel_check=cancel_check, _budget=retry_budget)
-            total = len(members)
+            total = expected_total
+            if total is None:
+                with closing(zip_file_entries(zf, cancel_check, touch_progress)) as members:
+                    total = sum(1 for _member in members)
             count = 0
             written_total = 0
-            for index, (rel_name, info) in enumerate(members, 1):
-                if cancel_check is not None and cancel_check():
-                    raise TransferCancelled()
-                target = zip_member_target(dest_dir, rel_name)
-                if resume and _resume_zip_complete(
-                        target, info, verify_content, cancel_check):
+            safe_directories = {dest_dir}
+            real_root = os.path.realpath(dest_dir)
+
+            def make_directory(relative):
+                target = zip_member_target(dest_dir, relative)
+                if target in safe_directories:
+                    return
+                resolved = os.path.realpath(target)
+                if resolved != real_root and not resolved.startswith(real_root + os.sep):
+                    raise ZipArchiveError('رابط مجلد خارج وجهة فك الضغط: ' + relative)
+                run_with_retries(os.makedirs, target, exist_ok=True,
+                                 _cancel_check=cancel_check, _budget=retry_budget)
+                safe_directories.add(target)
+
+            with closing(zip_file_entries(
+                    zf, cancel_check, touch_progress, make_directory)) as members:
+                for index, (rel_name, owner, info) in enumerate(members, 1):
+                    target = zip_member_target(dest_dir, rel_name)
+                    parent = os.path.dirname(target)
+                    if parent and parent != dest_dir:
+                        make_directory(os.path.relpath(parent, dest_dir))
+                    if resume and _resume_zip_complete(
+                            target, info, verify_content, cancel_check):
+                        count += 1
+                        if on_member is not None:
+                            on_member(target, info.file_size)
+                        if on_skip is not None:
+                            on_skip(info.file_size)
+                        if on_progress is not None:
+                            on_progress(index, total, rel_name)
+                        continue
+                    reader = owner.open(info, 'r')
+                    try:
+                        def write_member(reader=reader, target=target):
+                            # Retries rewind only this leaf, never its siblings.
+                            if reader.tell():
+                                reader.seek(0)
+                            return copy_stream_sequential(
+                                reader, target, cancel_check=cancel_check,
+                                on_bytes=on_bytes)
+                        written = run_with_retries(
+                            write_member, _cancel_check=cancel_check,
+                            _budget=retry_budget)
+                    finally:
+                        reader.close()
+                    written_total += written
                     count += 1
                     if on_member is not None:
-                        on_member(target, info.file_size)
-                    if on_skip is not None:
-                        on_skip(info.file_size)
+                        on_member(target, written)
                     if on_progress is not None:
                         on_progress(index, total, rel_name)
-                    continue
-                parent = os.path.dirname(target)
-                if parent:
-                    run_with_retries(os.makedirs, parent, exist_ok=True,
-                                     _cancel_check=cancel_check,
-                                     _budget=retry_budget)
-                reader = zf.open(info, 'r')
-                try:
-                    def write_member(reader=reader, target=target):
-                        # A retry restarts the member from its first byte.
-                        if reader.tell():
-                            reader.seek(0)
-                        return copy_stream_sequential(
-                            reader, target, cancel_check=cancel_check,
-                            on_bytes=on_bytes)
-                    written = run_with_retries(
-                        write_member, _cancel_check=cancel_check,
-                        _budget=retry_budget)
-                finally:
-                    try: reader.close()
-                    except Exception: pass
-                written_total += written
-                count += 1
-                if on_member is not None:
-                    on_member(target, written)
-                if on_progress is not None:
-                    try: on_progress(index, total, rel_name)
-                    except Exception: pass
         log_event('zip extracted: {!r} -> {!r} ({} file(s), {})'.format(
             zip_path, dest_dir, count, format_size(written_total)))
         return count, written_total
@@ -1856,7 +1877,8 @@ def copy_file_sequential(src, dst, cancel_check=None, on_bytes=None):
             except OSError: pass
     return written_total
 
-def plan_transfer(paths, dest, excludes=None, cancel_check=None, on_progress=None):
+def plan_transfer(paths, dest, excludes=None, cancel_check=None, on_progress=None,
+                  archive_entries=None):
     """Build the copy queue AND the totals in a single traversal.
 
     Returns (tasks, total_files, total_bytes, skipped):
@@ -1918,12 +1940,14 @@ def plan_transfer(paths, dest, excludes=None, cancel_check=None, on_progress=Non
             if looks_like_zip(name):
                 # A .zip anywhere in the selected tree is unpacked into
                 # `<dest>/<name>/`, never copied as a .zip. This includes an
-                # archive inside a selected folder: it behaves exactly as if
-                # that archive had been selected directly. A zip *inside* an
-                # archive is still written as a file (extraction is one level).
+                # archive inside a selected folder, and ZIP containers nested
+                # inside it. Totals describe the final extracted leaves only.
                 try:
                     with zipfile.ZipFile(src, 'r') as zf:
-                        members = zip_member_infos(zf)
+                        with closing(zip_file_entries(
+                                zf, cancel_check, on_progress)) as entries:
+                            members = [(rel, info.file_size)
+                                       for rel, _owner, info in entries]
                 except ZipArchiveError as exc:
                     skipped.append((src, str(exc)))
                     return
@@ -1943,8 +1967,10 @@ def plan_transfer(paths, dest, excludes=None, cancel_check=None, on_progress=Non
                 zip_targets.add(key)
                 tasks.append((folder, folder, 'dir'))
                 tasks.append((src, folder, 'zip'))
+                if archive_entries is not None:
+                    archive_entries[src] = members
                 total_files += len(members)
-                total_bytes += sum(max(info.file_size, 0) for _rel, info in members)
+                total_bytes += sum(max(size, 0) for _rel, size in members)
                 return
             tasks.append((src, dst_path, 'file'))
             total_files += 1
@@ -2349,13 +2375,15 @@ def copy_thread_task(paths, dest, excludes=None, groups=None, verify=True,
         total = 0
         needed_bytes = 0
         group_names = []
+        archive_entries = {}
 
         def plan_segment(segment_paths, segment_dest):
             """Plan one destination root and append its queue in order."""
             nonlocal total, needed_bytes
             seg_tasks, seg_total, seg_bytes, seg_skipped = plan_transfer(
                 segment_paths, segment_dest, excludes,
-                cancel_check=is_cancelled, on_progress=touch_progress)
+                cancel_check=is_cancelled, on_progress=touch_progress,
+                archive_entries=archive_entries)
             total += seg_total
             needed_bytes += seg_bytes
             skipped.extend(seg_skipped)
@@ -2459,9 +2487,8 @@ def copy_thread_task(paths, dest, excludes=None, groups=None, verify=True,
                 if kind == 'file':
                     entries = [(target, os.path.getsize(source))]
                 elif kind == 'zip':
-                    with zipfile.ZipFile(source) as archive:
-                        entries = [(zip_member_target(target, rel), info.file_size)
-                                   for rel, info in zip_member_infos(archive)]
+                    entries = [(zip_member_target(target, rel), size)
+                               for rel, size in archive_entries.get(source, [])]
                 for target_file, size in entries:
                     try:
                         existing = os.lstat(target_file)
@@ -2663,7 +2690,8 @@ def copy_thread_task(paths, dest, excludes=None, groups=None, verify=True,
                 zip_src, folder, cancel_check=is_cancelled,
                 on_progress=on_zip_progress, on_bytes=on_bytes,
                 retry_budget=retry_budget, on_member=on_member,
-                resume=resume, verify_content=verify_content, on_skip=on_skip)
+                resume=resume, verify_content=verify_content, on_skip=on_skip,
+                expected_total=len(archive_entries.get(zip_src, [])))
             return count
 
         for src, dst_path, kind in tasks:
