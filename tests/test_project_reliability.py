@@ -1225,6 +1225,51 @@ class ZipSearchTests(unittest.TestCase):
         self.assertTrue(response.get_json()['items'][0]['is_zip'])
 
 
+class ExcludedBranchSelectionTests(unittest.TestCase):
+    def test_container_exclusions_preserve_reincluded_nested_folder_path(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = os.path.join(temporary, 'container')
+            audio = os.path.join(root, 'Audio')
+            included = os.path.join(audio, 'Album')
+            video = os.path.join(root, 'Video')
+            os.makedirs(included)
+            os.makedirs(video)
+            with open(os.path.join(root, 'visible.mp3'), 'wb') as fh:
+                fh.write(b'visible')
+            with open(os.path.join(audio, 'unselected.mp3'), 'wb') as fh:
+                fh.write(b'unselected')
+            selected_file = os.path.join(included, 'track.mp3')
+            with open(selected_file, 'wb') as fh:
+                fh.write(b'chosen')
+
+            excludes = [
+                os.path.join(root, 'track.mp3'),
+                video,
+                os.path.join(audio, 'unselected.mp3'),
+            ]
+            response = project.app.test_client().post('/api/sizes', json={
+                'paths': [root],
+                'excludes': excludes,
+            })
+            self.assertEqual(response.status_code, 200)
+            sizes = response.get_json()['sizes']
+            self.assertEqual(sizes[root]['bytes'], len(b'visible') + len(b'chosen'))
+
+            tasks, files, total_bytes, skipped = project.plan_transfer(
+                [root],
+                os.path.join(temporary, 'destination'),
+                excludes=set(excludes),
+            )
+            self.assertEqual(skipped, [])
+            self.assertEqual(files, 2)
+            self.assertEqual(total_bytes, len(b'visible') + len(b'chosen'))
+            written = [source for source, _target, kind in tasks if kind == 'file']
+            self.assertEqual(written, [
+                selected_file,
+                os.path.join(root, 'visible.mp3'),
+            ])
+
+
 class PageControlsTests(unittest.TestCase):
     """The page must ship the controls the copy flow depends on."""
 

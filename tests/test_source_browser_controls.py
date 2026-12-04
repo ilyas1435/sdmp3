@@ -24,8 +24,11 @@ class SourceBrowserControlsTests(unittest.TestCase):
             container = source / 'حاوية'
             child_folder = container / 'Audio'
             child_folder.mkdir(parents=True)
-            (container / 'Video').mkdir()
-            (child_folder / 'nested.mp3').write_bytes(b'nested')
+            deep_folder = child_folder / 'Album'
+            deep_folder.mkdir()
+            video_folder = container / 'Video'
+            video_folder.mkdir()
+            (deep_folder / 'nested.mp3').write_bytes(b'nested')
             child_file = container / 'track.mp3'
             child_file.write_bytes(b'track')
 
@@ -49,7 +52,9 @@ class SourceBrowserControlsTests(unittest.TestCase):
                     SDMP3_SOURCE_CASE=json.dumps({
                         'container': str(container),
                         'childFolder': str(child_folder),
+                        'deepFolder': str(deep_folder),
                         'childFile': str(child_file),
+                        'videoFolder': str(video_folder),
                         'rangeItems': range_items,
                         'destination': str(destination),
                         'searchPath': '/storage/source/رياضيات/مرئيات',

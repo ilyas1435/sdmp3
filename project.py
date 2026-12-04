@@ -5151,6 +5151,97 @@ HTML_TEMPLATE = """
         }
     }
 
+    let selectionChildrenCache = new Map();
+    let selectionChildrenRequests = new Map();
+
+    function immediateChildrenForSelection(path) {
+        let now = Date.now();
+        let cached = selectionChildrenCache.get(path);
+        if (cached && cached.expiresAt > now) return Promise.resolve(cached.items);
+        if (selectionChildrenRequests.has(path)) return selectionChildrenRequests.get(path);
+        let request = fetch('/api/items?path=' + encodeURIComponent(path) + '&sort=name')
+            .then(function(response) {
+                if (!response.ok) throw new Error('تعذر قراءة المجلد');
+                return response.json();
+            })
+            .then(function(data) {
+                let items = Array.isArray(data.items) ? data.items : [];
+                selectionChildrenCache.set(path, {items: items, expiresAt: Date.now() + 8000});
+                return items;
+            })
+            .finally(function() { selectionChildrenRequests.delete(path); });
+        selectionChildrenRequests.set(path, request);
+        return request;
+    }
+
+    async function includeSourcePath(path, isDir, shouldRefresh) {
+        let excludedAncestors = Array.from(excludedPaths)
+            .filter(function(excl) { return path.startsWith(excl + '/'); })
+            .sort(function(a, b) { return a.length - b.length; });
+        if (!excludedAncestors.length) {
+            includePath(path, isDir);
+            if (shouldRefresh !== false) refreshCheckboxStates();
+            return true;
+        }
+
+        let start = excludedAncestors[0];
+        let segments = path.slice(start.length + 1).split('/').filter(Boolean);
+        if (!segments.length) {
+            includePath(path, isDir);
+            if (shouldRefresh !== false) refreshCheckboxStates();
+            return true;
+        }
+        let levels = [];
+        let parent = start;
+        segments.forEach(function(segment) {
+            let branch = parent === '/' ? '/' + segment : parent + '/' + segment;
+            levels.push({parent: parent, branch: branch});
+            parent = branch;
+        });
+
+        try {
+            // Replace each excluded ancestor along the chosen route with
+            // exclusions for its siblings. This keeps the path inside the
+            // selected container without walking unrelated subtrees.
+            let listings = await Promise.all(levels.map(function(level) {
+                return immediateChildrenForSelection(level.parent);
+            }));
+            for (let i = 0; i < levels.length; i++) {
+                let level = levels[i];
+                let children = listings[i];
+                if (!children.some(function(item) {
+                    return item && item.path === level.branch &&
+                        isDirectChildPath(level.parent, item.path);
+                })) throw new Error('العنصر لم يعد موجوداً');
+            }
+
+            let nextExcludes = new Set(excludedPaths);
+            for (let i = 0; i < levels.length; i++) {
+                let level = levels[i];
+                for (let excluded of Array.from(nextExcludes)) {
+                    if (excluded === level.parent || excluded.startsWith(level.parent + '/')) {
+                        nextExcludes.delete(excluded);
+                    }
+                }
+                let children = listings[i];
+                children.forEach(function(item) {
+                    if (!item || typeof item.path !== 'string' ||
+                        !isDirectChildPath(level.parent, item.path) ||
+                        item.path === level.branch) return;
+                    nextExcludes.add(item.path);
+                });
+            }
+            excludedPaths = nextExcludes;
+            includePath(path, isDir);
+            if (shouldRefresh !== false) refreshCheckboxStates();
+            return true;
+        } catch (_error) {
+            if (shouldRefresh !== false) refreshCheckboxStates();
+            setGroupStatus('تعذر قراءة مسار العنصر؛ لم يتغير التحديد.');
+            return false;
+        }
+    }
+
     function excludePath(path) {
         if (selectedPaths.has(path)) {
             selectedPaths.delete(path);
@@ -7398,13 +7489,12 @@ HTML_TEMPLATE = """
         }
     }
 
-    function rangeSelectionTap(cb, isDir, isZip, searchMode) {
+    async function rangeSelectionTap(cb, isDir, isZip, searchMode) {
         let boxes = visibleSourceCheckboxes();
         let clickedIndex = boxes.indexOf(cb);
         if (clickedIndex < 0) {
             rangeAnchorPath = '';
-            includePath(cb.value, isDir);
-            refreshCheckboxStates();
+            await includeSourcePath(cb.value, isDir);
             return;
         }
         let anchorIndex = boxes.findIndex(function(box) { return box.value === rangeAnchorPath; });
@@ -7422,12 +7512,14 @@ HTML_TEMPLATE = """
         let first = Math.min(anchorIndex, clickedIndex);
         let last = Math.max(anchorIndex, clickedIndex);
         let historyItems = [];
+        let includedCount = 0;
         for (let i = first; i <= last; i++) {
             let box = boxes[i];
             let folder = checkboxIsFolder(box);
             let zip = box.dataset.isZip === '1';
-            includePath(box.value, folder);
-            if (searchMode) historyItems.push({
+            let included = await includeSourcePath(box.value, folder, false);
+            if (included) includedCount++;
+            if (included && searchMode) historyItems.push({
                 path: box.value, name: box.getAttribute('data-name') || '',
                 is_dir: folder, is_zip: zip
             });
@@ -7441,19 +7533,14 @@ HTML_TEMPLATE = """
         if (searchMode) rememberSearchSelection(historyItems);
         refreshCheckboxStates();
         let hint = document.getElementById('rangeSelectHint');
-        if (hint) hint.textContent = 'تم تحديد ' + (last - first + 1) + ' عناصر؛ اختر نهاية أخرى أو أوقف وضع النطاق.';
+        if (hint) hint.textContent = 'تم تحديد ' + includedCount + ' عناصر؛ اختر نهاية أخرى أو أوقف وضع النطاق.';
     }
 
     function selectFolderAsContainer(path) {
         if (pendingContainerSelections.has(path)) return Promise.resolve(false);
         pendingContainerSelections.add(path);
-        return fetch('/api/items?path=' + encodeURIComponent(path) + '&sort=name')
-            .then(function(response) {
-                if (!response.ok) throw new Error('تعذر قراءة المجلد');
-                return response.json();
-            })
-            .then(function(data) {
-                let children = Array.isArray(data.items) ? data.items : [];
+        return immediateChildrenForSelection(path)
+            .then(function(children) {
                 if (!children.length) {
                     refreshCheckboxStates();
                     setGroupStatus('المجلد فارغ؛ لا توجد محتويات لاستثنائها.');
@@ -7492,8 +7579,7 @@ HTML_TEMPLATE = """
     function handleSourceCheckboxChange(cb, isDir, isZip, searchMode) {
         if (!cb || !cb.value) return;
         if (rangeSelectionEnabled) {
-            rangeSelectionTap(cb, isDir, isZip, searchMode);
-            return;
+            return rangeSelectionTap(cb, isDir, isZip, searchMode);
         }
         let state = cb.dataset.selectionMode || (cb.checked ? 'full' : 'none');
         if (isDir && state === 'full') {
@@ -7509,11 +7595,12 @@ HTML_TEMPLATE = """
         if (state === 'mixed') {
             excludePath(cb.value);
         } else if (cb.checked) {
-            includePath(cb.value, isDir);
-            if (searchMode) rememberSearchSelection([{
-                path: cb.value, name: cb.getAttribute('data-name') || '',
-                is_dir: !!isDir, is_zip: !!isZip
-            }]);
+            return includeSourcePath(cb.value, isDir).then(function(included) {
+                if (included && searchMode) rememberSearchSelection([{
+                    path: cb.value, name: cb.getAttribute('data-name') || '',
+                    is_dir: !!isDir, is_zip: !!isZip
+                }]);
+            });
         } else {
             excludePath(cb.value);
         }
@@ -7549,16 +7636,16 @@ HTML_TEMPLATE = """
         return !!(row && row.querySelector('.toggle-btn'));
     }
 
-    function toggleSelectAllInView() {
+    async function toggleSelectAllInView() {
         let boxes = visibleSourceCheckboxes();
         if (!boxes.length) return;
         let allSelected = boxes.every(function(cb) {
             return sourceCheckboxState(cb.value, checkboxIsFolder(cb)) === 'full';
         });
-        boxes.forEach(function(cb) {
-            if (allSelected) excludePath(cb.value);
-            else includePath(cb.value, checkboxIsFolder(cb));
-        });
+        if (allSelected) boxes.forEach(function(cb) { excludePath(cb.value); });
+        else for (let cb of boxes) {
+            await includeSourcePath(cb.value, checkboxIsFolder(cb), false);
+        }
         refreshCheckboxStates();
         syncSelectAllButton();
     }
@@ -7875,9 +7962,8 @@ HTML_TEMPLATE = """
         if (item) useHistoryItem(item, main);
     });
 
-    function useHistoryItem(item, rowEl) {
-        includePath(item.path, !!item.is_dir);
-        refreshCheckboxStates();
+    async function useHistoryItem(item, rowEl) {
+        if (!await includeSourcePath(item.path, !!item.is_dir)) return;
         // Feedback without a modal: the row flashes, and the cart counter (which
         // is already on screen) shows the new total.
         if (rowEl) {
@@ -8922,9 +9008,8 @@ HTML_TEMPLATE = """
         renderGroupUI();
     }
 
-    function reincludeFromModal(path, isDir) {
-        includePath(path, isDir);
-        refreshCheckboxStates();
+    async function reincludeFromModal(path, isDir) {
+        if (!await includeSourcePath(path, isDir)) return;
         updateSelectedTotal(Array.from(selectedPaths.keys()));
         renderGroupUI();
     }
@@ -12330,10 +12415,28 @@ def get_items_sizes():
         return jsonify({'error': 'قائمة الاستثناءات غير صالحة'}), 400
     excludes = set(p for p in raw_excludes if isinstance(p, str) and p)
     include_types = body.get('include_types') is True
-    # A child's bytes are already inside its parent: walk each tree once.
+    # A child's bytes are already inside its parent unless an excluded branch
+    # separates them: then the child is an explicit re-included selection and
+    # needs its own size walk.
+    def covered_by_root(root, path):
+        if path == root:
+            return True
+        prefix = root.rstrip('/') + '/'
+        if not path.startswith(prefix):
+            return False
+        ancestor = os.path.dirname(path)
+        while ancestor and ancestor != root:
+            if ancestor in excludes:
+                return False
+            parent = os.path.dirname(ancestor)
+            if parent == ancestor:
+                break
+            ancestor = parent
+        return True
+
     roots = []
     for path in sorted(paths, key=len):
-        if not any(path == r or path.startswith(r.rstrip('/') + '/') for r in roots):
+        if not any(covered_by_root(root, path) for root in roots):
             roots.append(path)
     root_exists = {}
     root_bytes = {}
@@ -12368,10 +12471,7 @@ def get_items_sizes():
     missing = []
     types = {}
     for path in paths:
-        owner = next(
-            (r for r in roots if path == r or path.startswith(r.rstrip('/') + '/')),
-            None,
-        )
+        owner = next((root for root in roots if covered_by_root(root, path)), None)
         if owner is None:
             sizes[path] = {'bytes': 0, 'formatted': '0 B', 'owner': path}
             missing.append(path)

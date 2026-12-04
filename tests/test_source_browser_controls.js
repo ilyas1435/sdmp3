@@ -115,12 +115,32 @@ async function main() {
         assert(containerOnly.excludes.includes(data.childFile), JSON.stringify(containerOnly));
         assert.equal(containerOnly.mixed, true, JSON.stringify(containerOnly));
 
-        await evaluate(`(() => {
+        const deepBranch = await evaluate(`(async () => {
+            await includeSourcePath(${JSON.stringify(data.deepFolder)}, true);
+            return {
+                selected: isPathSelected(${JSON.stringify(data.deepFolder)}),
+                containerPathKept: isPathSelected(${JSON.stringify(data.childFolder)}),
+                siblingExcluded: !isPathSelected(${JSON.stringify(data.videoFolder)}),
+                originalRootKept: selectedPaths.has(${JSON.stringify(data.container)}),
+                separateRootAdded: selectedPaths.has(${JSON.stringify(data.deepFolder)})
+            };
+        })()`);
+        assert.equal(deepBranch.selected, true, JSON.stringify(deepBranch));
+        assert.equal(deepBranch.containerPathKept, true, JSON.stringify(deepBranch));
+        assert.equal(deepBranch.siblingExcluded, true, JSON.stringify(deepBranch));
+        assert.equal(deepBranch.originalRootKept, true, JSON.stringify(deepBranch));
+        assert.equal(deepBranch.separateRootAdded, false, JSON.stringify(deepBranch));
+
+        await evaluate(`(async () => {
+            selectedPaths.clear(); excludedPaths.clear(); queueTree = [];
+            selectedPaths.set(${JSON.stringify(data.container)}, true);
+            excludedPaths.add(${JSON.stringify(data.childFolder)});
+            refreshCheckboxStates();
             const tree = document.getElementById('treeContainer');
             appendItemRows(tree, [{path:${JSON.stringify(data.childFolder)}, name:'مختار', is_dir:true}]);
             const cb = tree.querySelector('.checkbox');
             cb.checked = true;
-            toggleSelect(cb, true);
+            await toggleSelect(cb, true);
         })()`);
         const restoredChild = await evaluate(`({
             selected: isPathSelected(${JSON.stringify(data.childFolder)}),
@@ -128,11 +148,15 @@ async function main() {
         })`);
         assert.equal(restoredChild.selected, true, JSON.stringify(restoredChild));
         assert.equal(restoredChild.stillExcluded, false, JSON.stringify(restoredChild));
+        assert.equal(await evaluate(`selectedPaths.has(${JSON.stringify(data.deepFolder)})`), false);
 
         await evaluate(`(async () => {
             const tree = document.getElementById('treeContainer');
             appendItemRows(tree, [{path:${JSON.stringify(data.container)}, name:'حاوية', is_dir:true}]);
             let cb = tree.querySelector('.checkbox');
+            cb.checked = false;
+            await toggleSelect(cb, true);
+            cb = tree.querySelector('.checkbox');
             cb.checked = false;
             await toggleSelect(cb, true);
             cb = tree.querySelector('.checkbox');
@@ -146,15 +170,15 @@ async function main() {
         assert.equal(cycledFolder.selected, true, JSON.stringify(cycledFolder));
         assert.equal(cycledFolder.excludes.length, 0, JSON.stringify(cycledFolder));
 
-        await evaluate(`(() => {
+        await evaluate(`(async () => {
             selectedPaths.clear(); excludedPaths.clear(); queueTree = [];
             rangeSelectionEnabled = false; rangeAnchorPath = '';
             const tree = document.getElementById('treeContainer');
             appendItemRows(tree, ${JSON.stringify(data.rangeItems)});
             toggleRangeSelectionMode();
             const boxes = visibleSourceCheckboxes();
-            rangeSelectionTap(boxes[0], false, false, false);
-            rangeSelectionTap(boxes[2], false, false, false);
+            await rangeSelectionTap(boxes[0], false, false, false);
+            await rangeSelectionTap(boxes[2], false, false, false);
         })()`);
         const ranged = await evaluate(`({
             paths: Array.from(selectedPaths.keys()),
@@ -163,15 +187,15 @@ async function main() {
         assert.deepEqual(ranged.paths, data.rangeItems.map(item => item.path), JSON.stringify(ranged));
         assert.equal(ranged.active, 'true');
 
-        const reversedRange = await evaluate(`(() => {
+        const reversedRange = await evaluate(`(async () => {
             selectedPaths.clear(); excludedPaths.clear(); queueTree = [];
             toggleRangeSelectionMode();
             toggleRangeSelectionMode();
             const tree = document.getElementById('treeContainer');
             appendItemRows(tree, ${JSON.stringify(data.rangeItems)});
             const boxes = visibleSourceCheckboxes();
-            rangeSelectionTap(boxes[2], false, false, false);
-            rangeSelectionTap(boxes[0], false, false, false);
+            await rangeSelectionTap(boxes[2], false, false, false);
+            await rangeSelectionTap(boxes[0], false, false, false);
             return Array.from(selectedPaths.keys());
         })()`);
         assert.deepEqual(reversedRange, data.rangeItems.map(item => item.path), JSON.stringify(reversedRange));
