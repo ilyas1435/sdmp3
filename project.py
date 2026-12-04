@@ -3316,9 +3316,10 @@ HTML_TEMPLATE = """
         .browser-sort-select { background:var(--bg); color:var(--text);
             border:1px solid var(--border); border-radius:6px; padding:3px 8px;
             font-size:calc(11px * var(--font-scale)); min-width:0;
-            max-width:min(34vw, 130px); cursor:pointer; }
+            max-width:min(34vw, 130px); height:26px; cursor:pointer; }
         .section-controls .select-all-check input { width:18px; height:18px;
             margin:0; accent-color:var(--accent); flex-shrink:0; }
+        .section-controls .select-all-check { font-size:0; } /*只有 checkbox, لا كلمة*/
         /* Input + two icon buttons on one line. The magnifier button is gone:
            Enter runs the search, so a third control was only stealing width
            from the field. The two neighbours are 36px — big enough to hit. */
@@ -3409,7 +3410,7 @@ HTML_TEMPLATE = """
         .toggle-btn { background: none; border: none; color: var(--text-muted); cursor: pointer; font-size: calc(12px * var(--font-scale)); width: 26px; height: 26px; padding: 0; flex-shrink:0; }
         .excluded-badge { color: var(--warning); font-size: calc(11px * var(--font-scale)); margin-right: 8px; background: var(--warning-soft); border: 1px solid var(--warning-line); padding: 2px 6px; border-radius: 6px;}
         .checkbox { accent-color: var(--accent); width: 18px; height: 18px; margin: 0 10px; flex-shrink: 0; cursor: pointer;}
-        .item-name { cursor: pointer; display: flex; align-items: center; gap: 8px; white-space: nowrap; padding-right: 6px; color: var(--text); font-size:calc(14px * var(--font-scale));}
+        .item-name { cursor: pointer; display: flex; align-items: center; gap: 8px; white-space: nowrap; padding-right: 6px; color: var(--text); font-size:calc(14px * var(--font-scale)); flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; }
         .children { margin-right: 24px; display: none; border-right: 1px solid var(--border); padding-right: 12px; }
         .children.open { display: block; }
 
@@ -4009,9 +4010,10 @@ HTML_TEMPLATE = """
             width:24px; height:18px; padding:0; border-radius:5px; cursor:pointer;
             background:var(--surface-card-2); border:1px solid var(--border);
             color:var(--text);
-            transition:transform .12s ease, background .12s ease, border-color .12s ease, color .12s ease; }
+            transition:transform .1s ease, background .1s ease, border-color .1s ease, color .1s ease;
+            touch-action: manipulation; }
         .order-btn:hover:not(:disabled) { border-color:var(--accent); color:var(--accent-text); }
-        .order-btn:active:not(:disabled) { transform:scale(.9); background:var(--accent-soft);
+        .order-btn:active:not(:disabled) { transform:scale(.88); background:var(--accent-soft);
             border-color:var(--accent); color:var(--accent-text); }
         .order-btn .icon { width:10px; height:10px; }
         .order-btn:disabled { opacity:.3; cursor:not-allowed; }
@@ -4019,7 +4021,7 @@ HTML_TEMPLATE = """
         .selected-row.is-moved { animation:orderFlash .5s ease-out; }
         @keyframes orderFlash { from { background:var(--accent-soft); border-color:var(--accent); } }
         .selected-row-size { font-size:calc(11px * var(--font-scale)); color:var(--text-muted);
-            min-width:44px; text-align:left; direction:ltr; flex-shrink:0; }
+            min-width:44px; text-align:left; direction:ltr; flex-shrink:0; margin-inline-start:10px; }
         /* «إزالة» is a small glyph, not a labelled button: the row already says
            what it is, and the word was pushing the name out of the way. */
         .selected-remove { width:26px; height:26px; padding:0; border-radius:7px;
@@ -4237,19 +4239,18 @@ HTML_TEMPLATE = """
         <div class="section-head">
             <svg class="icon" viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>
             <h2 class="section-title">متصفح الملفات</h2>
-            <div class="section-controls" style="margin-inline-start:auto; display:flex; align-items:center; gap:10px;">
+            <span id="searchSpeedBadge" class="section-kicker" style="color:var(--accent-text);">
+                <svg class="icon" style="width:12px;height:12px;" viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg> فوري
+            </span>
+            <div class="section-controls" style="margin-inline-start:auto; display:flex; align-items:center; gap:8px;">
                 <select id="sourceSort" class="browser-sort-select">
                     <option value="name">الاسم</option>
                     <option value="date_desc">الأحدث أولاً</option>
                     <option value="date_asc">الأقدم أولاً</option>
                 </select>
-                <label class="select-all-check" style="display:flex; align-items:center; gap:6px; cursor:pointer; font-size:calc(11px * var(--font-scale)); color:var(--text-muted);">
+                <label class="select-all-check" style="display:flex; align-items:center; cursor:pointer;">
                     <input type="checkbox" id="selectAllBtn" onclick="toggleSelectAllInView()" aria-label="تحديد كل ما هو معروض الآن" title="تحديد كل ما هو معروض الآن في هذا المجلد">
-                    <span>تحديد الكل</span>
                 </label>
-                <span id="searchSpeedBadge" class="section-kicker" style="color:var(--accent-text);">
-                    <svg class="icon" style="width:12px;height:12px;" viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg> فوري
-                </span>
             </div>
         </div>
         <!-- Search and browsing are one flow: the search row and the optional
@@ -4257,7 +4258,7 @@ HTML_TEMPLATE = """
         <div class="browser-head">
             <div id="searchControls">
                 <div class="browser-search">
-                    <input type="text" id="searchInput" placeholder="ابحث في مجلد البحث — ثم Enter" style="margin-bottom:0;" aria-label="نص البحث">
+                    <input type="text" id="searchInput" placeholder="ابحث هنا .." style="margin-bottom:0;" aria-label="نص البحث">
                     <button type="button" class="icon-btn search-tool" id="historyToggleBtn" onclick="toggleHistoryBlock()" title="سجل البحث: آخر النتائج والمجلدات التي حدّدتها" aria-label="سجل البحث">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><polyline points="12 7 12 12 16 14"></polyline></svg>
                     </button>
@@ -5521,23 +5522,11 @@ HTML_TEMPLATE = """
     function startNewGroup() {
         let created = makeCreatedNode(uniqueGroupName('مجلد'));
         queueTree.push(created);
-        let ticked = Array.from(bulkSelectedPaths).map(function(key) {
-            // مفتاح قد يكون مسار عنصر من المصدر، أو معرّف عقدة لمجلد منشأ.
-            return findQueuePathNode(key) || findQueueNode(Number(key));
-        }).filter(Boolean);
-        ticked.forEach(function(node) {
-            let loc = queueNodeLocation(node.id);
-            if (!loc) return;
-            loc.array.splice(loc.index, 1);
-            created.children.push(node);
-        });
         bulkSelectedPaths.clear();
         groupRename = {id: created.id, value: created.name};
         renderGroupUI();
         focusQueueRename();
-        setGroupStatus(ticked.length
-            ? 'اكتب اسماً ثم Enter — دخل المجلد ' + ticked.length + ' عنصر.'
-            : 'اكتب اسماً ثم Enter، ثم اسحب العناصر إليه.');
+        setGroupStatus('اكتب اسماً ثم Enter، ثم اسحب العناصر إليه.');
     }
 
     // Deleting never loses anything: a container's children step up exactly
@@ -6150,17 +6139,31 @@ HTML_TEMPLATE = """
     // rows of the tree, the assignment chip, and both drag paths (HTML5 for a
     // mouse, long-press for a finger — HTML5 drag never fires on touch).
     let selectedListEl = document.getElementById('selectedList');
+    let bulkBarHostEl = document.getElementById('bulkBarHost');
+
+    function bulkActPaths() {
+        // bulkSelectedPaths قد يحتوي على مسارات (عناصر المصدر) أو معرّفات عقد
+        // (مجلدات منشأة). حول المعرّفات إلى مسارات لإرسالها إلى ورقة الإسناد.
+        let paths = [];
+        bulkSelectedPaths.forEach(function(key) {
+            if (selectedPaths.has(key)) { paths.push(key); return; }
+            let node = findQueueNode(Number(key));
+            if (node && node.kind === 'path') paths.push(node.path);
+        });
+        return paths;
+    }
+
+    function handleBulkAct(action) {
+        let paths = bulkActPaths();
+        if (!paths.length) return;
+        if (action.getAttribute('data-bulk-act') === 'assign') openAssignGroup(paths);
+        else if (action.getAttribute('data-bulk-act') === 'remove') removeBulkSelection(paths);
+    }
+
     if (selectedListEl) {
         selectedListEl.addEventListener('click', function(e) {
             let action = e.target.closest ? e.target.closest('[data-bulk-act]') : null;
-            if (action) {
-                let paths = Array.from(selectedPaths.keys()).filter(function(path) {
-                    return bulkSelectedPaths.has(path);
-                });
-                if (action.getAttribute('data-bulk-act') === 'assign') openAssignGroup(paths);
-                else if (action.getAttribute('data-bulk-act') === 'remove') removeBulkSelection(paths);
-                return;
-            }
+            if (action) { handleBulkAct(action); return; }
             let actEl = e.target.closest ? e.target.closest('#selectedList [data-act]') : null;
             if (!actEl) return;
             let row = actEl.closest('.queue-node[data-node-id]');
@@ -6199,8 +6202,18 @@ HTML_TEMPLATE = """
                 updateBulkSelectionControls();
             }
         });
+    }
 
-        // ---- drag & drop with a mouse ------------------------------------
+    // النقر على أزرار شريط批量 التحكم (في bulkBarHost، خارج القائمة):
+    if (bulkBarHostEl) {
+        bulkBarHostEl.addEventListener('click', function(e) {
+            let action = e.target.closest ? e.target.closest('[data-bulk-act]') : null;
+            if (action) handleBulkAct(action);
+        });
+    }
+
+    // ---- drag & drop with a mouse ------------------------------------
+    if (selectedListEl) {
         selectedListEl.addEventListener('dragstart', function(e) {
             if (!e.dataTransfer) return;
             let row = e.target.closest ? e.target.closest('.queue-node[data-node-id]') : null;
@@ -6271,8 +6284,6 @@ HTML_TEMPLATE = """
             document.body.appendChild(ghost);
             queueTouchDrag = {payload: press.payload, ghost: ghost};
             document.body.classList.add('queue-dragging');
-            // Capture only once the lift is real: grabbing the pointer during the
-            // 260ms wait could otherwise fight the list's own scroll gesture.
             try { selectedListEl.setPointerCapture(press.pointerId); } catch (_e) {}
             moveDragGhost(press.x, press.y);
         }
@@ -6280,8 +6291,6 @@ HTML_TEMPLATE = """
         selectedListEl.addEventListener('pointerdown', function(e) {
             if (e.pointerType === 'mouse') return;
             if (e.target.closest && e.target.closest('button, input, label, a')) return;
-            // The row *is* the node now, so a long-press lifts exactly what the
-            // eye sees — a container carries its whole subtree with it.
             let row = e.target.closest ? e.target.closest('.queue-node[data-node-id]') : null;
             if (!row) return;
             let nameNode = row.querySelector('.selected-row-name');
@@ -6302,8 +6311,7 @@ HTML_TEMPLATE = """
                 return;
             }
             if (!queuePress) return;
-            if (Math.abs(e.clientX - queuePress.startX) > 8 ||
-                Math.abs(e.clientY - queuePress.startY) > 8) {
+            if (Math.abs(e.clientX - queuePress.startX) > 8 || Math.abs(e.clientY - queuePress.startY) > 8) {
                 clearQueuePress();
                 return;
             }
@@ -6334,7 +6342,7 @@ HTML_TEMPLATE = """
         selectedListEl.addEventListener('contextmenu', function(e) {
             if (queueTouchDrag) e.preventDefault();
         });
-    }
+    } // end selectedListEl drag/touch handlers
 
     let assignListEl = document.getElementById('assignGroupList');
     if (assignListEl) {
