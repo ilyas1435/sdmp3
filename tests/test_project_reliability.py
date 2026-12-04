@@ -2356,7 +2356,7 @@ class ResumeAfterErrorTests(unittest.TestCase):
         self.assertEqual(third['copied_bytes'], 0, third)
         self.assertEqual(third['verified'], 3, third)
 
-    def test_resume_re_extracts_an_archive_instead_of_trusting_the_folder(self):
+    def test_resume_checks_archive_members_without_rewriting_complete_files(self):
         archive = os.path.join(self.root, 'album.zip')
         with zipfile.ZipFile(archive, 'w') as zf:
             zf.writestr('01.mp3', b'Z' * 8)
@@ -2373,6 +2373,8 @@ class ResumeAfterErrorTests(unittest.TestCase):
 
         self.assertEqual(second['status'], 'done', second)
         self.assertEqual(extract_spy.call_count, 1, extract_spy.call_args_list)
+        self.assertEqual(second['resumed'], 1)
+        self.assertEqual(second['copied_bytes'], 0)
         with open(extracted, 'rb') as fh:
             self.assertEqual(fh.read(), b'Z' * 8)
 

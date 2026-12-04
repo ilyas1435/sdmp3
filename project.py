@@ -18,6 +18,7 @@ import heapq
 import stat
 import uuid
 import zipfile
+import zlib
 from concurrent.futures import ThreadPoolExecutor, wait as futures_wait
 from collections import deque
 from werkzeug.exceptions import HTTPException
@@ -156,6 +157,8 @@ DEFAULT_STATE = {
     'action': '',  # Tracks if current operation is 'copy' or 'spoof'
     'total': 0,
     'copied': 0,
+    'resumed': 0,
+    'resumed_bytes': 0,
     'failed': 0,
     'file': '',
     'progress': 0,
@@ -1439,16 +1442,54 @@ def copy_stream_sequential(reader, dst, cancel_check=None, on_bytes=None):
     return written
 
 
-def _resume_file_complete(src, dst, verify_content=False):
+def _resume_file_complete(src, dst, verify_content=False, cancel_check=None):
     """Safe resume candidate; final verification rechecks every planned file."""
     try:
-        if not (os.path.isfile(dst) and not os.path.islink(dst)
-                and os.path.getsize(dst) == os.path.getsize(src)):
+        if not _resume_size_complete(dst, os.path.getsize(src)):
             return False
         if verify_content:
-            return (_hash_file_for_verification(src)
-                    == _hash_file_for_verification(dst))
+            return (_hash_file_for_verification(src, cancel_check=cancel_check)
+                    == _hash_file_for_verification(dst, cancel_check=cancel_check))
         return True
+    except OSError:
+        return False
+
+
+def _resume_size_complete(dst, expected):
+    """Refresh Android FUSE metadata through a descriptor before overwriting."""
+    try:
+        if os.path.islink(dst):
+            return False
+        fd = os.open(dst, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0)
+                     | getattr(os, 'O_NONBLOCK', 0))
+        try:
+            actual = os.fstat(fd)
+            return stat.S_ISREG(actual.st_mode) and actual.st_size == expected
+        finally:
+            os.close(fd)
+    except OSError:
+        return False
+
+
+def _resume_zip_complete(dst, info, verify_content=False, cancel_check=None):
+    if not _resume_size_complete(dst, info.file_size):
+        return False
+    if not verify_content:
+        return True
+    # ZIP stores a CRC of the uncompressed member. Compare without decompressing
+    # the source again; no write, no directory-entry changes.
+    crc = 0
+    try:
+        with open(dst, 'rb') as existing:
+            while True:
+                if cancel_check and cancel_check():
+                    raise TransferCancelled()
+                block = existing.read(COPY_BUFFER_SIZE)
+                if not block:
+                    break
+                crc = zlib.crc32(block, crc)
+                touch_progress()
+        return (crc & 0xffffffff) == info.CRC
     except OSError:
         return False
 
@@ -1462,7 +1503,8 @@ def _remove_if_empty_dir(path):
 
 
 def extract_zip_to_dest(zip_path, dest_dir, cancel_check=None, on_progress=None,
-                        on_bytes=None, retry_budget=None, on_member=None):
+                        on_bytes=None, retry_budget=None, on_member=None,
+                        resume=False, verify_content=False, on_skip=None):
     """Unpack one archive straight into `dest_dir`: one write pass, no staging.
 
     Members are written in natural order, so the FAT directory-entry order (what
@@ -1493,6 +1535,16 @@ def extract_zip_to_dest(zip_path, dest_dir, cancel_check=None, on_progress=None,
                 if cancel_check is not None and cancel_check():
                     raise TransferCancelled()
                 target = zip_member_target(dest_dir, rel_name)
+                if resume and _resume_zip_complete(
+                        target, info, verify_content, cancel_check):
+                    count += 1
+                    if on_member is not None:
+                        on_member(target, info.file_size)
+                    if on_skip is not None:
+                        on_skip(info.file_size)
+                    if on_progress is not None:
+                        on_progress(index, total, rel_name)
+                    continue
                 parent = os.path.dirname(target)
                 if parent:
                     run_with_retries(os.makedirs, parent, exist_ok=True,
@@ -2395,16 +2447,39 @@ def copy_thread_task(paths, dest, excludes=None, groups=None, verify=True,
                 raise RuntimeError('لم يُقرأ من المصدر أي ملف: ' + detail)
             raise RuntimeError('لا توجد ملفات في المصدر المحدد — لم يُنسخ شيء.')
 
-        if not has_enough_space(dest, needed_bytes):
+        required_bytes = needed_bytes
+        if resume:
+            # Existing files already occupy card space. A full card must still
+            # allow a resume that only checks files or replaces partial files.
+            required_bytes = 0
+            for source, target, kind in tasks:
+                if is_cancelled():
+                    raise TransferCancelled()
+                entries = []
+                if kind == 'file':
+                    entries = [(target, os.path.getsize(source))]
+                elif kind == 'zip':
+                    with zipfile.ZipFile(source) as archive:
+                        entries = [(zip_member_target(target, rel), info.file_size)
+                                   for rel, info in zip_member_infos(archive)]
+                for target_file, size in entries:
+                    try:
+                        existing = os.lstat(target_file)
+                        present = existing.st_size if stat.S_ISREG(existing.st_mode) else 0
+                    except OSError:
+                        present = 0
+                    required_bytes += max(size - present, 0)
+                    touch_progress()
+        if not (resume and required_bytes == 0) and not has_enough_space(dest, required_bytes):
             raise RuntimeError(
-                'المساحة المتوفرة غير كافية. المطلوب تقريباً: {}'.format(format_size(needed_bytes)))
+                'المساحة المتوفرة غير كافية. المطلوب تقريباً: {}'.format(format_size(required_bytes)))
 
         set_state(file='جاري النقل المستقر المباشر...', phase='copying')
 
         # One honest 8MB write before a big copy. On a dying card this is the
         # difference between "the app froze" and "this card writes at 2 MB/s".
         # Small transfers skip it: 8MB would be a noticeable share of them.
-        if needed_bytes >= CARD_SPEED_PROBE_MIN_BYTES:
+        if not resume and needed_bytes >= CARD_SPEED_PROBE_MIN_BYTES:
             set_state(phase='probing', file='جاري قياس سرعة الكتابة على الوجهة...')
             touch_progress()
             mbps = probe_card_speed(dest)
@@ -2443,6 +2518,15 @@ def copy_thread_task(paths, dest, excludes=None, groups=None, verify=True,
         zip_files = 0
         zip_targets = set()
         current_label = ['جاري النقل المستقر المباشر...']
+        resumed = 0
+        resumed_bytes = 0
+
+        def on_skip(size):
+            nonlocal resumed, resumed_bytes
+            resumed += 1
+            resumed_bytes += size
+            set_state(resumed=resumed, resumed_bytes=resumed_bytes)
+            touch_progress()
 
         def on_bytes(count):
             nonlocal bytes_done, bytes_since_sync
@@ -2486,8 +2570,8 @@ def copy_thread_task(paths, dest, excludes=None, groups=None, verify=True,
             else:
                 speed = speed_ema
             if needed_bytes:
-                progress = int(min(bytes_done / needed_bytes, 1) * 100)
-                remaining = max(needed_bytes - bytes_done, 0)
+                progress = int(min((bytes_done + resumed_bytes) / needed_bytes, 1) * 100)
+                remaining = max(needed_bytes - bytes_done - resumed_bytes, 0)
                 eta = int(remaining / (speed * 1024 * 1024)) if speed > 0.05 else 0
             else:
                 done_count = copied + len(failed_details)
@@ -2578,7 +2662,8 @@ def copy_thread_task(paths, dest, excludes=None, groups=None, verify=True,
             count, _bytes = extract_zip_to_dest(
                 zip_src, folder, cancel_check=is_cancelled,
                 on_progress=on_zip_progress, on_bytes=on_bytes,
-                retry_budget=retry_budget, on_member=on_member)
+                retry_budget=retry_budget, on_member=on_member,
+                resume=resume, verify_content=verify_content, on_skip=on_skip)
             return count
 
         for src, dst_path, kind in tasks:
@@ -2591,12 +2676,14 @@ def copy_thread_task(paths, dest, excludes=None, groups=None, verify=True,
 
             if kind == 'file':
                 try:
-                    if resume and _resume_file_complete(src, dst_path, verify_content):
+                    if resume and _resume_file_complete(
+                            src, dst_path, verify_content, cancel_check=is_cancelled):
                         # Never trust an earlier run's counter. A complete file
                         # is re-verified below like any freshly copied one.
-                        planned_files[dst_path] = os.path.getsize(dst_path)
+                        planned_files[dst_path] = os.path.getsize(src)
                         planned_sources[dst_path] = src
                         copied += 1
+                        on_skip(planned_files[dst_path])
                     else:
                         written = run_with_retries(
                             copy_one_file, src, dst_path,
@@ -3323,6 +3410,7 @@ HTML_TEMPLATE = """
             font-size:calc(10.5px * var(--font-scale)); line-height:1.2; min-width:0;
             width:76px; max-width:24vw; height:26px; min-height:26px; cursor:pointer; }
         .browser-sort-select:focus { border:0; box-shadow:none; }
+        .browser-sort-control { transform:translateY(2px); }
         .browser-sort-select option { background:var(--surface-card); color:var(--text); }
         .section-controls .select-all-check { display:inline-flex; align-items:center; gap:5px;
             min-height:30px; padding:0 8px; border:1px solid var(--field-line); border-radius:9px;
@@ -3924,6 +4012,7 @@ HTML_TEMPLATE = """
             background:var(--accent); }
         .queue-created-dot.inline { display:inline-block; width:6px; height:6px;
             vertical-align:middle; margin-inline-start:4px; }
+        .queue-created-dot.is-existing { background:var(--danger); }
         .queue-node-count { flex-shrink:0; font-size:calc(10px * var(--font-scale));
             color:var(--text-muted); background:var(--surface-field);
             border:1px solid var(--field-line); border-radius:999px; padding:1px 6px; }
@@ -3941,7 +4030,7 @@ HTML_TEMPLATE = """
             border:1px solid var(--accent); background:var(--surface-field); color:var(--text);
             font-family:inherit; font-size:calc(12.5px * var(--font-scale)); }
         .queue-name-suggestions { position:absolute; z-index:30; top:calc(100% + 3px); inset-inline:0;
-            max-height:180px; overflow:auto; padding:4px; border:1px solid var(--field-line);
+            max-height:min(320px, 40vh); overflow:auto; padding:4px; border:1px solid var(--field-line);
             border-radius:9px; background:var(--surface-card); box-shadow:0 8px 22px rgba(0,0,0,.24); }
         .queue-name-suggestions[hidden] { display:none; }
         .queue-name-suggestion { display:block; width:100%; min-height:36px; padding:7px 9px;
@@ -4795,6 +4884,7 @@ HTML_TEMPLATE = """
                                     <option value="1">الرقم : الاسم .</option>
                                     <option value="2">الاسم من الرقم</option>
                                     <option value="3">الاسم من رقم الرقم .</option>
+                                    <option value="5">الاسم فقط</option>
                                 </select>
                             </div>
                         </div>
@@ -5058,6 +5148,9 @@ HTML_TEMPLATE = """
     let rangeAnchorPath = '';
     let groupSuggestionCache = new Map();
     let groupSuggestionRequests = new Map();
+    let queueDestinationCache = new Map();
+    let queueDestinationPending = new Set();
+    let queueDestinationTimer = 0;
     let pendingContainerSelections = new Set();
     let activeSavedOperationId = '';
     let activeSavedOperationName = '';
@@ -6049,7 +6142,7 @@ HTML_TEMPLATE = """
         let query = String(input.value || '').trim().toLocaleLowerCase();
         let matches = (names || []).filter(function(name) {
             return !query || name.toLocaleLowerCase().indexOf(query) === 0;
-        }).slice(0, 8);
+        }).slice(0, 16);
         list.innerHTML = '';
         if (!matches.length || document.getElementById('custom_dest_path').value.trim() !== destination) {
             list.hidden = true;
@@ -6294,6 +6387,67 @@ HTML_TEMPLATE = """
     function queueNodeDisplayPath(node) {
         let chain = queueAncestors(node) || [node];
         return chain.map(queueNodeLabel).join(' › ');
+    }
+
+    function refreshQueueDestinationBadges() {
+        let list = document.getElementById('selectedList');
+        if (!list) return;
+        let base = document.getElementById('custom_dest_path').value.trim().replace(/\\/+$/, '');
+        let targets = new Map();
+        (function walk(nodes, parent) {
+            nodes.forEach(function(node) {
+                let path = parent ? parent + '/' + queueNodeLabel(node) : '';
+                if (node.kind === 'created') targets.set(String(node.id), path);
+                if (node.children && node.children.length) walk(node.children, path);
+            });
+        })(queueTree, base);
+        let missing = [];
+        list.querySelectorAll('.queue-node.is-created').forEach(function(row) {
+            let path = targets.get(row.getAttribute('data-node-id'));
+            if (path === undefined) return;
+            let cached = queueDestinationCache.get(path);
+            let existing = !!(cached && cached.exists);
+            let dot = row.querySelector('.queue-created-dot');
+            if (dot) {
+                dot.classList.toggle('is-existing', existing);
+                dot.title = existing ? 'مجلد موجود في الوجهة — دمج' : 'مجلد منشأ يدوياً';
+                dot.setAttribute('aria-label', dot.title);
+            }
+            let tag = row.querySelector('.queue-empty-tag');
+            if (tag) tag.hidden = existing;
+            if (path && (!cached || Date.now() - cached.at >= 30000)
+                    && !queueDestinationPending.has(path)) missing.push(path);
+        });
+        if (!missing.length) return;
+        // One metadata-only batch, debounced across rapid tree edits; no walks.
+        clearTimeout(queueDestinationTimer);
+        queueDestinationTimer = setTimeout(function() {
+            let paths = Array.from(new Set(missing));
+            paths.forEach(function(path) { queueDestinationPending.add(path); });
+            fetch('/api/path_status', {
+                method:'POST', headers:{'Content-Type':'application/json'},
+                body:JSON.stringify({paths:paths})
+            }).then(function(response) {
+                if (!response.ok) throw new Error('destination status');
+                return response.json();
+            }).then(function(data) {
+                if (!data.types) throw new Error('destination status');
+                if (queueDestinationCache.size > 1500) queueDestinationCache.clear();
+                paths.forEach(function(path) {
+                    queueDestinationCache.set(path, {
+                        exists:data.types[path] === 'directory', at:Date.now()
+                    });
+                });
+            }).catch(function() {
+                // A failed check is unknown, never a claim that the folder exists.
+                paths.forEach(function(path) {
+                    queueDestinationCache.set(path, {exists:false, at:Date.now()});
+                });
+            }).finally(function() {
+                paths.forEach(function(path) { queueDestinationPending.delete(path); });
+                refreshQueueDestinationBadges();
+            });
+        }, 100);
     }
 
     function queueNodeParent(node) {
@@ -7036,6 +7190,7 @@ HTML_TEMPLATE = """
             syncStorageCards('dest', path);
             checkDiskSpace(path);
             scheduleUiSave();
+            refreshQueueDestinationBadges();
         }
     }
 
@@ -7244,7 +7399,7 @@ HTML_TEMPLATE = """
                     ${item.is_dir ? iconDir : fileIcon(item.name)}
                     <span class="item-name-stack">
                         <span class="item-name-label"><span>${esc(item.name)}</span>${excludedMark}</span>
-                        ${parent ? `<span class="item-parent" title="${esc(parent.path)}">الأب: ${esc(parent.name)}</span>` : ''}
+                        ${parent ? `<span class="item-parent" title="${esc(parent.path)}">${esc(parent.name)}</span>` : ''}
                     </span>
                 </div>
                 ${(item.is_dir || isZip) ? '' : `<span class="file-size">${formatBytes(item.size || 0)}</span>`}
@@ -8971,6 +9126,7 @@ HTML_TEMPLATE = """
         updateBulkSelectionControls();
         list.scrollTop = keepScroll;
         bindGroupRenameInput();
+        refreshQueueDestinationBadges();
     }
 
     // Bulk removal immediately drops the ticked queue rows.
@@ -10143,7 +10299,7 @@ HTML_TEMPLATE = """
     // A read-out of the saved settings in the create dialog, so the user does
     // not have to open settings to remember what the index will look like.
     const JOC_MODE_LABELS = {'1': 'مجلدات فقط', '2': 'مجلدات وملفات', '3': 'المجلد الحالي فقط'};
-    const JOC_TEMPLATE_LABELS = {'4': 'الاسم : الرقم.', '1': 'الرقم : الاسم .', '2': 'الاسم من الرقم', '3': 'الاسم من رقم الرقم .'};
+    const JOC_TEMPLATE_LABELS = {'4': 'الاسم : الرقم.', '1': 'الرقم : الاسم .', '2': 'الاسم من الرقم', '3': 'الاسم من رقم الرقم .', '5': 'الاسم فقط'};
     const MASK_LABELS = {none: 'بدون', noise: 'ضوضاء خفيفة', file: 'ملف مخصص'};
 
     function renderJocSummary() {
@@ -10883,6 +11039,9 @@ HTML_TEMPLATE = """
                               count ? count + ' ' + unit : '', headlineTone)];
 
         if (isCopy) {
+            if (data.resumed) {
+                rows.push(reportRow('ico-check', 'تم تخطيها لاكتمالها', data.resumed + ' ملف', 'ok'));
+            }
             // Copy time and average speed share one row: they are the two halves
             // of the same honest statement ("how fast was the card").
             let speed = data.avg_mbps ? data.avg_mbps + ' MB/s' : '';
@@ -12192,7 +12351,7 @@ def _coerce_index_settings(body):
     as_int('joc_start', 1, 999999)
     as_int('joc_limit', 10, 5000)
     as_choice('joc_mode', ('1', '2', '3'))
-    as_choice('joc_template', ('1', '2', '3', '4'))
+    as_choice('joc_template', ('1', '2', '3', '4', '5'))
     as_choice('tts_rate', TTS_RATES)
     as_choice('mask_mode', ('none', 'noise', 'file'))
     voice = body.get('tts_voice')
@@ -12724,7 +12883,8 @@ def generate_joc_index():
     current_x = start_x
 
     def format_entry(name, num):
-        if template == 1: return f"{num} : {name} ."
+        if template == 5: return name
+        elif template == 1: return f"{num} : {name} ."
         elif template == 2: return f"{name} من {num}"
         elif template == 3: return f"{name} من رقم {num} ."
         else: return f"{name} : {num} ."

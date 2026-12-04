@@ -57,6 +57,8 @@ class SourceBrowserControlsTests(unittest.TestCase):
             destination = Path(temporary) / 'destination'
             (destination / 'Music' / 'Deep').mkdir(parents=True)
             (destination / 'Movies').mkdir()
+            for number in range(20):
+                (destination / ('Z folder {:02d}'.format(number))).mkdir()
 
             server = make_server('127.0.0.1', 0, project.app, threaded=True)
             worker = threading.Thread(target=server.serve_forever, daemon=True)

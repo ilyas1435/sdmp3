@@ -79,7 +79,8 @@ async function main() {
                 path: data.searchPath, name: 'مرئيات', is_dir: true,
             })}, {searchMode:true})`
         );
-        assert(parentMarkup.includes('الأب: رياضيات'), parentMarkup);
+        assert(parentMarkup.includes('>رياضيات</span>'), parentMarkup);
+        assert(!parentMarkup.includes('الأب:'), parentMarkup);
         assert(parentMarkup.includes('class="item-parent"'), parentMarkup);
 
         await evaluate(`(() => {
@@ -264,6 +265,69 @@ async function main() {
         assert(autocomplete.includes('Music'), JSON.stringify(autocomplete));
         assert(autocomplete.includes('Movies'), JSON.stringify(autocomplete));
         assert(!autocomplete.includes('Deep'), JSON.stringify(autocomplete));
+        assert.equal(autocomplete.length, 16, JSON.stringify(autocomplete));
+
+        const cachedAutocomplete = await evaluate(`(() => {
+            const original = window.fetch;
+            let calls = 0;
+            window.fetch = function() { calls++; return original.apply(this, arguments); };
+            const input = document.getElementById('gtRenameInput');
+            input.value = 'Z'; groupRename.value = 'Z';
+            for (let i = 0; i < 10; i++) refreshGroupNameSuggestions(input);
+            window.fetch = original;
+            return {calls, count:document.querySelectorAll('#gtRenameSuggestions button').length};
+        })()`);
+        assert.equal(cachedAutocomplete.calls, 0, JSON.stringify(cachedAutocomplete));
+        assert.equal(cachedAutocomplete.count, 16, JSON.stringify(cachedAutocomplete));
+
+        await evaluate(`(() => {
+            const input = document.getElementById('gtRenameInput');
+            input.value = 'Music'; groupRename.value = 'Music';
+            commitGroupRename();
+        })()`);
+        await waitFor("!!document.querySelector('#selectedList .queue-created-dot.is-existing')");
+        const existingFolder = await evaluate(`(() => {
+            const row = document.querySelector('#selectedList .queue-node.is-created');
+            return {existing:!!row.querySelector('.is-existing'),
+                empty:row.querySelector('.queue-empty-tag').hidden};
+        })()`);
+        assert.equal(existingFolder.existing, true, JSON.stringify(existingFolder));
+        assert.equal(existingFolder.empty, true, JSON.stringify(existingFolder));
+
+        await evaluate(`(() => {
+            queueTree = [makeCreatedNode('Music similar')];
+            renderGroupUI();
+        })()`);
+        await delay(300);
+        assert.equal(await evaluate(
+            "!!document.querySelector('#selectedList .queue-created-dot.is-existing')"
+        ), false);
+
+        // Existence follows the complete destination path, including nesting.
+        await evaluate(`(() => {
+            queueTree = [makeCreatedNode('Music')];
+            queueTree[0].children.push(makeCreatedNode('Deep'));
+            renderGroupUI();
+        })()`);
+        await waitFor("document.querySelectorAll('#selectedList .queue-created-dot.is-existing').length === 2");
+        await evaluate(`(() => {
+            const inner = queueTree[0].children[0];
+            moveQueueNode(inner, null);
+            renderGroupUI();
+        })()`);
+        await waitFor("document.querySelectorAll('#selectedList .queue-created-dot.is-existing').length === 1");
+        await evaluate(`updateDestPath(${JSON.stringify(data.container)})`);
+        await waitFor("document.querySelectorAll('#selectedList .queue-created-dot.is-existing').length === 0");
+
+        const nameFormat = await evaluate(`(() => {
+            const select = document.getElementById('jocTemplate');
+            select.value = '5';
+            return {value:select.value, label:JOC_TEMPLATE_LABELS[select.value],
+                    saved:gatherIndexSettings().joc_template};
+        })()`);
+        assert.equal(nameFormat.value, '5');
+        assert.equal(nameFormat.label, 'الاسم فقط');
+        assert.equal(nameFormat.saved, '5');
 
         const rootDrop = await evaluate(`(() => {
             cancelGroupRename();
