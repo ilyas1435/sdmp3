@@ -81,6 +81,20 @@ class PlanTransferTests(unittest.TestCase):
             'track 10.mp3',
         ])
 
+    def test_excluding_every_child_still_copies_the_selected_folder(self):
+        folder = os.path.join(self.root, 'container')
+        nested = os.path.join(folder, 'nested')
+        os.makedirs(nested)
+        with open(os.path.join(nested, 'track.mp3'), 'wb') as fh:
+            fh.write(b'x')
+
+        tasks, total_files, total_bytes, skipped = project.plan_transfer(
+            [folder], self.dest, excludes={nested})
+
+        self.assertEqual(skipped, [])
+        self.assertEqual(tasks, [(folder, os.path.join(self.dest, 'container'), 'dir')])
+        self.assertEqual((total_files, total_bytes), (0, 0))
+
 
 class CopyWorkerReliabilityTests(unittest.TestCase):
     def setUp(self):

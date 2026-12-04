@@ -7165,8 +7165,7 @@ HTML_TEMPLATE = """
 
     function itemParentDetails(item) {
         let path = String(item && item.path || '');
-        let slash = path.lastIndexOf('/');
-        let parentPath = slash > 0 ? path.slice(0, slash) : '/';
+        let parentPath = SDMP3GroupOps.parentPath(path) || '/';
         let parts = parentPath.split('/').filter(Boolean);
         return {path: parentPath, name: parts.length ? parts[parts.length - 1] : '/'};
     }
@@ -7509,12 +7508,17 @@ HTML_TEMPLATE = """
             if (hint) hint.textContent = 'حُددت البداية؛ اضغط العنصر الأخير لإضافة النطاق.';
             return;
         }
-        let first = Math.min(anchorIndex, clickedIndex);
-        let last = Math.max(anchorIndex, clickedIndex);
+        let rangePaths = SDMP3GroupOps.orderedRange(
+            boxes.map(function(box) { return box.value; }),
+            rangeAnchorPath,
+            cb.value,
+        );
+        let visibleByPath = new Map(boxes.map(function(box) { return [box.value, box]; }));
         let historyItems = [];
         let includedCount = 0;
-        for (let i = first; i <= last; i++) {
-            let box = boxes[i];
+        for (let path of rangePaths) {
+            let box = visibleByPath.get(path);
+            if (!box) continue;
             let folder = checkboxIsFolder(box);
             let zip = box.dataset.isZip === '1';
             let included = await includeSourcePath(box.value, folder, false);
@@ -7582,7 +7586,10 @@ HTML_TEMPLATE = """
             return rangeSelectionTap(cb, isDir, isZip, searchMode);
         }
         let state = cb.dataset.selectionMode || (cb.checked ? 'full' : 'none');
-        if (isDir && state === 'full') {
+        let nextFolderState = isDir ? SDMP3GroupOps.nextFolderSelectionState(
+            state === 'full' ? 'contents' : (state === 'mixed' ? 'container' : 'none')
+        ) : '';
+        if (nextFolderState === 'container') {
             cb.checked = true;
             cb.indeterminate = true;
             cb.dataset.selectionMode = 'mixed';
@@ -7592,7 +7599,16 @@ HTML_TEMPLATE = """
                 cb.disabled = false;
             });
         }
-        if (state === 'mixed') {
+        if (nextFolderState === 'none') {
+            excludePath(cb.value);
+        } else if (nextFolderState === 'contents') {
+            return includeSourcePath(cb.value, isDir).then(function(included) {
+                if (included && searchMode) rememberSearchSelection([{
+                    path: cb.value, name: cb.getAttribute('data-name') || '',
+                    is_dir: true, is_zip: !!isZip
+                }]);
+            });
+        } else if (state === 'mixed') {
             excludePath(cb.value);
         } else if (cb.checked) {
             return includeSourcePath(cb.value, isDir).then(function(included) {
