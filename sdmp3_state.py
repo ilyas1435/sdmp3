@@ -55,6 +55,8 @@ DEFAULT_INDEX_SETTINGS = {
     'tts_voice': 'ar-AE-HamdanNeural',
     'tts_rate': '+0%',
     'mask_mode': 'noise',
+    'background_audio': False,
+    'background_volume': 0.02,
 }
 
 

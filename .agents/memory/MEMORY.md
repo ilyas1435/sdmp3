@@ -4,3 +4,4 @@
 - [Source folder container selection](source-selection-semantics.md) — exclude only immediate children to preserve an empty selected folder without recursively scanning slow Android storage.
 - [Nested archive behavior](nested-archive-contract.md) — supported archives inside archives must be unpacked, never silently left as compressed files.
 - [Touch toggle feedback](touch-toggle-feedback.md) — sticky phone hover must not make an inactive control look enabled; verify appearance as well as state.
+- [Audio background contract](audio-background-contract.md) — optional looping background uses gain 0.02 by default; intro audio must never receive the background.

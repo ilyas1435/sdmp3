@@ -15,6 +15,7 @@ import asyncio
 import errno
 import hashlib
 import heapq
+import math
 import stat
 import uuid
 import zipfile
@@ -3252,34 +3253,76 @@ def generate_static_noise(out_path, seconds=120, bitrate="64k"):
     ]
     _run_ffmpeg(cmd)
 
-def combine_mp3_chunks(chunk_files, final_path, bitrate="64k", obfuscate=False, static_seconds=120, custom_audio_path=None):
+def background_volume_value(value):
+    """Accept a finite linear gain from silence to the background's full level."""
+    try:
+        if isinstance(value, bool):
+            raise ValueError()
+        volume = float(value)
+        if not math.isfinite(volume) or not 0 <= volume <= 1:
+            raise ValueError()
+        return volume
+    except (TypeError, ValueError):
+        raise ValueError('مستوى الخلفية يجب أن يكون رقماً من 0 إلى 1 (الافتراضي 0.02).')
+
+
+def combine_mp3_chunks(chunk_files, final_path, bitrate="64k", obfuscate=False, static_seconds=120,
+                       custom_audio_path=None, background_audio_path=None, background_volume=0.02):
     """Concatenate chunk MP3s into one MP3 at the requested bitrate (mono 44.1kHz).
 
     If obfuscate is True, a masking segment is prepended so the real audio index
     only begins after it. The masking segment is:
       - 'file' mode  -> the user's custom_audio_path (whole file, as-is), or
-      - noise mode   -> 'static_seconds' of subtle generated noise."""
+      - noise mode   -> 'static_seconds' of subtle generated noise.
+    An optional background loops for the narration's duration only. It is mixed
+    before the intro is concatenated, in one ffmpeg encoding pass."""
     # The concat list lives in the temp cache; make sure it exists even when
     # this is called outside a TTS run (tests, a future merge endpoint).
     setup_tts_cache()
     concat_list = os.path.join(TTS_CACHE_DIR, "concat_list.txt")
     entries = []
+    intro_path = None
     if obfuscate:
         if custom_audio_path and os.path.isfile(custom_audio_path):
-            entries.append(custom_audio_path)
+            intro_path = custom_audio_path
         else:
             static_path = os.path.join(TTS_CACHE_DIR, "static_noise.mp3")
             generate_static_noise(static_path, seconds=static_seconds, bitrate=bitrate)
-            entries.append(static_path)
+            intro_path = static_path
+    if intro_path and not background_audio_path:
+        entries.append(intro_path)
     entries.extend(chunk_files)
     with open(concat_list, "w", encoding="utf-8") as f:
         for cf in entries:
-            f.write(f"file '{cf}'\n")
+            f.write("file '{}'\n".format(os.fspath(cf).replace("'", "'\\''")))
     cmd = [
-        "ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", concat_list,
-        "-c:a", "libmp3lame", "-b:a", bitrate, "-ar", "44100", "-ac", "1",
-        final_path
+        "ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
+        "-f", "concat", "-safe", "0", "-i", concat_list,
     ]
+    if background_audio_path:
+        gain = background_volume_value(background_volume)
+        if not os.path.isfile(background_audio_path):
+            raise ValueError('ملف الخلفية غير موجود؛ اختره مرة أخرى.')
+        # Decode/mix/encode once. duration=first stops even an infinite loop,
+        # normalize=0 preserves narration gain; the limiter prevents clipping.
+        cmd += ["-stream_loop", "-1", "-i", background_audio_path]
+        graph = (
+            "[1:a:0]volume={:.8g}[bg];"
+            "[0:a:0][bg]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,"
+            "alimiter=limit=0.95:level=0:latency=1,"
+            "aresample=44100,aformat=sample_fmts=fltp:channel_layouts=mono[body]"
+        ).format(gain)
+        if intro_path:
+            cmd += ["-i", intro_path]
+            graph += (
+                ";[2:a:0]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=mono,"
+                "asetpts=PTS-STARTPTS[intro];"
+                "[intro][body]concat=n=2:v=0:a=1[out]"
+            )
+        cmd += ["-filter_complex", graph, "-map", "[out]" if intro_path else "[body]"]
+    else:
+        cmd += ["-map", "0:a:0"]
+    cmd += ["-vn", "-c:a", "libmp3lame", "-b:a", bitrate, "-ar", "44100", "-ac", "1", final_path]
     try:
         _run_ffmpeg(cmd, cancel_check=is_cancelled)
     except BaseException:
@@ -4982,6 +5025,24 @@ HTML_TEMPLATE = """
                                 </div>
                             </div>
 
+                            <div>
+                                <label class="settings-check-row index-check-row" for="jocBackgroundAudio">
+                                    <input type="checkbox" id="jocBackgroundAudio" class="checkbox" onchange="toggleBackgroundAudio()">
+                                    <span class="settings-option-copy"><svg class="icon settings-option-icon" aria-hidden="true"><use href="#ico-music"></use></svg><span>خلفية صوتية متكررة للفهرس</span></span>
+                                </label>
+                                <div id="backgroundAudioOptions" style="display:none; flex-direction:column; gap:8px; margin-top:6px;">
+                                    <input type="file" id="jocBackgroundFile" accept=".mp3,.wav,.m4a,.aac,.ogg,.opus,.flac,audio/*" hidden onchange="uploadBackgroundAudio(this.files[0])">
+                                    <div style="display:flex; align-items:center; gap:8px; min-width:0;">
+                                        <button type="button" id="backgroundUploadBtn" class="btn btn-outline btn-sm" style="flex-shrink:0;" onclick="document.getElementById('jocBackgroundFile').click()">اختر ملف الخلفية</button>
+                                        <span id="backgroundAudioName" class="truncate-text settings-note">لم يتم اختيار ملف بعد</span>
+                                    </div>
+                                    <div>
+                                        <label class="index-field-label" for="backgroundVolume"><svg class="icon" aria-hidden="true"><use href="#ico-sound"></use></svg>مستوى الخلفية</label>
+                                        <input type="number" id="backgroundVolume" class="ltr-input" value="0.02" min="0" max="1" step="any" inputmode="decimal">
+                                        <small class="settings-note">من 0 إلى 1؛ الافتراضي 0.02 (2٪). تتكرر أثناء قراءة الفهرس فقط، ولا تُضاف إلى المقدمة.</small>
+                                    </div>
+                                </div>
+                            </div>
                             <div>
                                 <div class="index-subtitle"><svg class="icon" aria-hidden="true"><use href="#ico-mask"></use></svg>تمويه الصوت</div>
                                 <div style="display:flex; gap:6px; background:var(--surface-field); border:1px solid var(--border); border-radius:10px; padding:4px;">
@@ -8290,6 +8351,9 @@ HTML_TEMPLATE = """
             }
         }
         customUploaded = null;
+        backgroundUploaded = null;
+        document.getElementById('backgroundAudioName').textContent = 'لم يتم اختيار ملف بعد';
+        document.getElementById('jocBackgroundFile').value = '';
         let name = document.getElementById('customAudioName');
         if (name) name.textContent = 'لم يتم اختيار ملف بعد';
         setSettingsState('', '', 'indexSaveState');
@@ -10084,6 +10148,8 @@ HTML_TEMPLATE = """
 
     let maskMode = 'noise';   // 'none' | 'noise' | 'file'
     let customUploaded = null;  // original filename of uploaded custom mask
+    let backgroundUploaded = null;
+    let backgroundUploadPending = false;
     // False once /api/tts/voices says edge-tts is not installed: the MP3 switch
     // is then disabled, so nothing silently fails at creation time.
     let ttsAvailable = true;
@@ -10091,6 +10157,37 @@ HTML_TEMPLATE = """
     function toggleMp3Index() {
         let on = document.getElementById('jocMp3Index').checked;
         document.getElementById('ttsOptions').style.display = on ? 'flex' : 'none';
+    }
+
+    function toggleBackgroundAudio() {
+        document.getElementById('backgroundAudioOptions').style.display =
+            document.getElementById('jocBackgroundAudio').checked ? 'flex' : 'none';
+    }
+
+    async function uploadBackgroundAudio(file) {
+        if (!file || backgroundUploadPending) return;
+        backgroundUploaded = null;
+        backgroundUploadPending = true;
+        let name = document.getElementById('backgroundAudioName');
+        let input = document.getElementById('jocBackgroundFile');
+        let button = document.getElementById('backgroundUploadBtn');
+        name.textContent = 'جارٍ تحميل الخلفية وفحصها…';
+        input.disabled = button.disabled = true;
+        try {
+            let form = new FormData();
+            form.append('file', file);
+            let response = await fetch('/api/tts/background', {method:'POST', body:form});
+            let result = await response.json();
+            if (!response.ok || result.error) throw new Error(result.error || 'تعذر تحميل الخلفية.');
+            backgroundUploaded = result.name;
+            name.textContent = result.name;
+        } catch (e) {
+            name.textContent = e.message || 'تعذر تحميل الخلفية.';
+        } finally {
+            backgroundUploadPending = false;
+            input.disabled = button.disabled = false;
+            input.value = '';
+        }
     }
 
     function setMaskMode(mode) {
@@ -10307,6 +10404,9 @@ HTML_TEMPLATE = """
         setc('jocMp3Index', s.joc_mp3_index && ttsAvailable);
         setc('jocMp3ToDest', s.mp3_to_dest);
         set('ttsRate', s.tts_rate);
+        setc('jocBackgroundAudio', s.background_audio);
+        set('backgroundVolume', s.background_volume == null ? 0.02 : s.background_volume);
+        toggleBackgroundAudio();
         if (s.mask_mode) setMaskMode(s.mask_mode);
         toggleMp3Index();
         renderJocSummary();
@@ -10328,6 +10428,8 @@ HTML_TEMPLATE = """
             tts_voice: g('ttsVoice'),
             tts_rate: g('ttsRate'),
             mask_mode: maskMode || 'noise',
+            background_audio: gc('jocBackgroundAudio'),
+            background_volume: g('backgroundVolume'),
         };
     }
 
@@ -10381,6 +10483,7 @@ HTML_TEMPLATE = """
             line += gc('jocMp3ToDest') ? ' ويُحفظ في <b>الوجهة</b> مباشرة.' : ' ويُحمَّل على الجهاز.';
             rows.push(line);
             if (maskMode && maskMode !== 'none') rows.push('مع تمويه: <b>' + esc(MASK_LABELS[maskMode] || maskMode) + '</b>.');
+            if (gc('jocBackgroundAudio')) rows.push('خلفية متكررة بمستوى <b>' + esc(g('backgroundVolume')) + '</b>، بعد المقدمة فقط.');
         } else {
             rows.push('بدون تحويل صوتي.');
         }
@@ -10460,6 +10563,19 @@ HTML_TEMPLATE = """
         let txtName = nameBase + '.txt';
         let strip = document.getElementById('jocStrip').checked;
         let doMp3 = document.getElementById('jocMp3Index').checked;
+        let backgroundAudio = doMp3 && document.getElementById('jocBackgroundAudio').checked;
+        let volumeInput = document.getElementById('backgroundVolume');
+        let backgroundVolume = Number(volumeInput.value);
+        if (backgroundAudio) {
+            if (backgroundUploadPending) { alert('انتظر اكتمال تحميل الخلفية وفحصها.'); return; }
+            if (!backgroundUploaded) { alert('اختر ملف الخلفية الصوتية أولاً.'); return; }
+            if (!volumeInput.value.trim() || !Number.isFinite(backgroundVolume) ||
+                backgroundVolume < 0 || backgroundVolume > 1) {
+                alert('مستوى الخلفية يجب أن يكون من 0 إلى 1، والافتراضي 0.02.'); return;
+            }
+        } else {
+            backgroundVolume = 0.02;
+        }
         let downloadTxt = document.getElementById('jocDownloadTxt').checked;
         let reviewTxt = document.getElementById('jocReviewTxt').checked;
         let obfuscate = false;
@@ -10478,7 +10594,8 @@ HTML_TEMPLATE = """
         currentJocTxtName = txtName;
         pendingJocActions = { txtName: txtName, downloadTxt: downloadTxt, doMp3: doMp3, mp3Name: mp3Name,
                               voice: voice, rate: rate, obfuscate: obfuscate,
-                              saveToDest: saveToDest, saveDir: dest };
+                              saveToDest: saveToDest, saveDir: dest,
+                              backgroundAudio: backgroundAudio, backgroundVolume: backgroundVolume };
         
         document.getElementById('jocModal').style.display = 'none';
         // Everything this run needs is already captured in pendingJocActions,
@@ -10605,6 +10722,8 @@ HTML_TEMPLATE = """
                     filename: a.mp3Name,
                     chunk_size: 3000,
                     obfuscate: a.obfuscate,
+                    background_audio: !!a.backgroundAudio,
+                    background_volume: a.backgroundVolume == null ? 0.02 : a.backgroundVolume,
                     save_to_dest: !!a.saveToDest,
                     save_dir: a.saveDir || ''
                 })
@@ -12379,8 +12498,9 @@ def api_saved_operation(operation_id):
 def _coerce_index_settings(body):
     """Validate an index-settings payload into the canonical shape.
 
-    Values that do not fit are dropped (the previous value is kept): the file is
-    user-editable, and one bad number must not make the whole form unreadable.
+    Legacy values that do not fit are dropped (the previous value is kept).
+    Invalid background gain raises a readable error rather than changing an
+    explicitly requested audio level silently.
     """
     out = {}
 
@@ -12416,8 +12536,10 @@ def _coerce_index_settings(body):
     if isinstance(voice, str) and 0 < len(voice) <= 64:
         out['tts_voice'] = voice
     for key in ('joc_strip', 'joc_download_txt', 'joc_review_txt',
-                'joc_mp3_index', 'mp3_to_dest'):
+                'joc_mp3_index', 'mp3_to_dest', 'background_audio'):
         as_bool(key)
+    if 'background_volume' in body:
+        out['background_volume'] = background_volume_value(body['background_volume'])
     return out
 
 
@@ -12437,7 +12559,10 @@ def api_index_settings():
     body = request.json or {}
     if not isinstance(body, dict):
         return jsonify({'error': 'بيانات غير صالحة'}), 400
-    updates = _coerce_index_settings(body)
+    try:
+        updates = _coerce_index_settings(body)
+    except ValueError as e:
+        return jsonify({'error': str(e)}), 400
     with _settings_lock:
         APP_INDEX_SETTINGS = dict(APP_INDEX_SETTINGS)
         APP_INDEX_SETTINGS.update(updates)
@@ -12941,7 +13066,7 @@ def generate_joc_index():
     current_x = start_x
 
     def format_entry(name, num):
-        if template == 5: return name
+        if template == 5: return name + '.'
         elif template == 1: return f"{num} : {name} ."
         elif template == 2: return f"{name} من {num}"
         elif template == 3: return f"{name} من رقم {num} ."
@@ -12995,13 +13120,15 @@ def generate_joc_index():
                 if mp3_files:
                     output_lines.append(f"{'  ' * indent_level}{format_entry(dir_name, current_x)}")
                 else:
-                    output_lines.append(f"{'  ' * indent_level}{dir_name}")
+                    label = format_entry(dir_name, current_x) if template == 5 else dir_name
+                    output_lines.append(f"{'  ' * indent_level}{label}")
             current_x += len(mp3_files)
             for d in dirs: process_dir(d, indent_level + 1)
 
         elif mode == 2:
             if current_path != target_dir:
-                output_lines.append(f"\n{'  ' * indent_level}[{dir_name}]")
+                label = format_entry(dir_name, current_x) if template == 5 else f"[{dir_name}]"
+                output_lines.append(f"\n{'  ' * indent_level}{label}")
             for f in mp3_files:
                 f_name = clean_and_cut(os.path.splitext(f)[0], char_limit, strip_symbols)
                 output_lines.append(f"{'  ' * (indent_level + 1) if current_path != target_dir else ''}{format_entry(f_name, current_x)}")
@@ -13030,7 +13157,7 @@ def tts_voices():
     return jsonify({'voices': TTS_VOICES, 'default': TTS_DEFAULT_VOICE, 'available': EDGE_TTS_AVAILABLE})
 
 def tts_thread_task(index_text, voice, rate, out_name, chunk_size, obfuscate=False,
-                    dest_dir=None):
+                    dest_dir=None, background_audio=False, background_volume=0.02):
     """Synthesise the index MP3 and merge it.
 
     `dest_dir` writes the final MP3 straight into the destination folder (no
@@ -13048,6 +13175,11 @@ def tts_thread_task(index_text, voice, rate, out_name, chunk_size, obfuscate=Fal
             raise RuntimeError("الفهرس فارغ - لا يوجد نص للتحويل")
 
         setup_tts_cache()
+        background_path = os.path.join(TTS_CACHE_DIR, "background_audio.bin") if background_audio else None
+        if background_path and not os.path.isfile(background_path):
+            raise RuntimeError('ملف الخلفية غير موجود؛ اختره مرة أخرى.')
+        if obfuscate == 'file' and not os.path.isfile(custom_path):
+            raise RuntimeError('ملف المقدمة غير موجود؛ اختره مرة أخرى.')
         chunks = chunk_index_text(index_text, chunk_size)
         total = len(chunks)
         voice_label = TTS_VOICES.get(voice, voice)
@@ -13114,17 +13246,17 @@ def tts_thread_task(index_text, voice, rate, out_name, chunk_size, obfuscate=Fal
 
         if obfuscate == 'file':
             set_state(file='جاري إضافة الملف الصوتي المخصص في البداية...')
-            set_state(progress=92)
-            combine_mp3_chunks(chunk_files, final_path, bitrate="64k", obfuscate=True,
-                               custom_audio_path=custom_path if os.path.isfile(custom_path) else None)
         elif obfuscate:
             set_state(file='جاري إضافة ضوضاء تشويش خفيفة في البداية...')
-            set_state(progress=92)
-            combine_mp3_chunks(chunk_files, final_path, bitrate="64k", obfuscate=True, static_seconds=120)
         else:
             set_state(file='جاري دمج الأجزاء في ملف MP3 واحد (64kbps)...')
-            set_state(progress=92)
-            combine_mp3_chunks(chunk_files, final_path, bitrate="64k")
+        if background_audio:
+            set_state(file='جاري مزج خلفية الفهرس الصوتي — دون خلفية على المقدمة...')
+        set_state(progress=92)
+        combine_mp3_chunks(
+            chunk_files, final_path, bitrate="64k", obfuscate=bool(obfuscate),
+            custom_audio_path=custom_path if obfuscate == 'file' else None,
+            background_audio_path=background_path, background_volume=background_volume)
         set_state(progress=100, copied=total)
         finish_transfer('done', 'تم إنشاء MP3 الصوتي بنجاح.',
                         extra={'progress': 100, 'tts_name': out_name,
@@ -13167,6 +13299,17 @@ def tts_index():
         obfuscate = 'file'
     else:
         obfuscate = bool(obf)
+    background_audio = data.get('background_audio', False)
+    if not isinstance(background_audio, bool):
+        return jsonify({'error': 'خيار الخلفية الصوتية غير صالح.'}), 400
+    try:
+        background_volume = background_volume_value(data.get('background_volume', 0.02))
+    except ValueError as e:
+        return jsonify({'error': str(e)}), 400
+    if background_audio and not os.path.isfile(os.path.join(TTS_CACHE_DIR, "background_audio.bin")):
+        return jsonify({'error': 'اختر ملف الخلفية الصوتية أولاً.'}), 400
+    if not shutil.which('ffmpeg'):
+        return jsonify({'error': 'ffmpeg غير مثبت. ثبّته في Termux بالأمر: pkg install ffmpeg'}), 400
 
     # Busy before probing: the destination probe writes a file, and the single
     # worker must not be joined by another writer.
@@ -13198,10 +13341,45 @@ def tts_index():
         ACTIVE_THREAD = threading.Thread(
             target=tts_thread_task,
             args=(index_text, voice, rate, out_name, chunk_size, obfuscate,
-                  dest_dir or None),
+                  dest_dir or None, background_audio, background_volume),
             daemon=True)
         ACTIVE_THREAD.start()
     return jsonify({'success': True, 'saved_to_dest': bool(dest_dir)})
+
+@app.route('/api/tts/background', methods=['POST'])
+def tts_background_upload():
+    """Stage and validate a background; never replace audio used by a worker."""
+    upload = request.files.get('file')
+    if not upload or not upload.filename:
+        return jsonify({'error': 'اختر ملف الخلفية الصوتية.'}), 400
+    if os.path.splitext(upload.filename)[1].lower() not in ('.mp3', '.wav', '.m4a', '.aac', '.ogg', '.opus', '.flac'):
+        return jsonify({'error': 'اختر ملفاً صوتياً: MP3 أو WAV أو M4A أو AAC أو OGG أو OPUS أو FLAC.'}), 400
+    with transfer_lock:
+        busy = busy_worker_reason('انتظر انتهاء العملية الحالية قبل تغيير الخلفية.', 'tts')
+    if busy:
+        return jsonify({'error': busy}), 409
+    setup_tts_cache()
+    staging = os.path.join(TTS_CACHE_DIR, 'background_' + uuid.uuid4().hex + '.tmp')
+    try:
+        upload.save(staging)
+        _run_ffmpeg([
+            'ffmpeg', '-nostdin', '-v', 'error', '-i', staging,
+            '-map', '0:a:0', '-t', '0.1', '-f', 'null', '-',
+        ], max_seconds=15)
+        with transfer_lock:
+            busy = busy_worker_reason('انتظر انتهاء العملية الحالية قبل تغيير الخلفية.', 'tts')
+            if busy:
+                return jsonify({'error': busy}), 409
+            os.replace(staging, os.path.join(TTS_CACHE_DIR, 'background_audio.bin'))
+        return jsonify({'success': True, 'name': os.path.basename(upload.filename)})
+    except FileNotFoundError:
+        return jsonify({'error': 'ffmpeg غير مثبت. ثبّته بالأمر: pkg install ffmpeg'}), 400
+    except Exception as e:
+        return jsonify({'error': 'تعذر قراءة ملف الخلفية: ' + str(e)}), 400
+    finally:
+        if os.path.exists(staging):
+            os.remove(staging)
+
 
 @app.route('/api/tts/custom', methods=['POST'])
 def tts_custom_upload():

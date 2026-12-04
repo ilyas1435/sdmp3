@@ -193,6 +193,8 @@ class ResumeAndIndexTests(unittest.TestCase):
             self.assertTrue(data.get('success'), data)
             self.assertNotIn('37', data['output'])
             self.assertNotIn(':', data['output'])
+            self.assertTrue(all(line.rstrip().endswith('.')
+                                for line in data['output'].splitlines() if line.strip()), data)
             self.assertIn('مقطع' if mode != 1 else 'ألبوم', data['output'])
         with mock.patch.object(sdmp3_state, 'STATE_DIR', str(self.root)):
             response = self.client.post('/api/index_settings',

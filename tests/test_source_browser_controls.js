@@ -417,6 +417,55 @@ async function main() {
         assert.equal(rootDrop.applied, true, JSON.stringify(rootDrop));
         assert.equal(rootDrop.innerAtRoot, true, JSON.stringify(rootDrop));
         assert.equal(rootDrop.openChevron, true, JSON.stringify(rootDrop));
+        const backgroundUi = await evaluate(`(async () => {
+            openSettings();
+            showSettingsTab('index');
+            applyIndexSettingsToUI({...savedIndexSettings, joc_mp3_index:true,
+                mp3_to_dest:false, joc_review_txt:false, joc_download_txt:false,
+                mask_mode:'file', background_audio:false, background_volume:0.02});
+            const hiddenInitially = getComputedStyle(
+                document.getElementById('backgroundAudioOptions')).display === 'none';
+            document.getElementById('jocBackgroundAudio').click();
+            const shown = getComputedStyle(
+                document.getElementById('backgroundAudioOptions')).display === 'flex';
+            window._backgroundFetch = window.fetch;
+            window._audioRequest = null;
+            window.fetch = async function(url, options) {
+                if (url === '/api/tts/background') {
+                    return new Response(JSON.stringify({success:true, name:'خلفية.mp3'}));
+                }
+                if (url === '/api/joc_index') {
+                    return new Response(JSON.stringify({success:true, output:'اسم الملف.'}));
+                }
+                if (url === '/api/tts_index') {
+                    window._audioRequest = JSON.parse(options.body);
+                    return new Response(JSON.stringify({success:true}));
+                }
+                return window._backgroundFetch.apply(this, arguments);
+            };
+            await uploadBackgroundAudio(new File(['test'], 'خلفية.mp3', {type:'audio/mpeg'}));
+            document.getElementById('backgroundVolume').value = '0.07';
+            customUploaded = 'مقدمة.mp3';
+            document.getElementById('custom_dest_path').value = ${JSON.stringify(data.destination)};
+            document.getElementById('jocFileName').value = 'AudioTest';
+            const result = {hiddenInitially, shown,
+                uploaded:backgroundUploaded, volume:gatherIndexSettings().background_volume,
+                intro:maskMode, inputEnabled:!document.getElementById('jocBackgroundFile').disabled};
+            submitJocIndex();
+            return result;
+        })()`);
+        assert.equal(backgroundUi.hiddenInitially, true, JSON.stringify(backgroundUi));
+        assert.equal(backgroundUi.shown, true, JSON.stringify(backgroundUi));
+        assert.equal(backgroundUi.uploaded, 'خلفية.mp3', JSON.stringify(backgroundUi));
+        assert.equal(backgroundUi.volume, '0.07', JSON.stringify(backgroundUi));
+        assert.equal(backgroundUi.intro, 'file', JSON.stringify(backgroundUi));
+        assert.equal(backgroundUi.inputEnabled, true, JSON.stringify(backgroundUi));
+        await waitFor('window._audioRequest !== null');
+        const audioRequest = await evaluate('window._audioRequest');
+        assert.equal(audioRequest.obfuscate, 'file', JSON.stringify(audioRequest));
+        assert.equal(audioRequest.background_audio, true, JSON.stringify(audioRequest));
+        assert.equal(audioRequest.background_volume, 0.07, JSON.stringify(audioRequest));
+        await evaluate('window.fetch = window._backgroundFetch');
         assert.deepEqual(exceptions, [], JSON.stringify(exceptions));
         console.log('Source browser: parent labels, tri-state folders, touch ranges, one-level autocomplete and root drop passed.');
     } finally {
