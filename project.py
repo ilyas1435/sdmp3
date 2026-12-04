@@ -3257,7 +3257,7 @@ HTML_TEMPLATE = """
            visual weight follows the task, and the route comes first. */
         .section { padding: 20px 0 22px; }
         .section + .section { border-top: 1px solid var(--rule); }
-        .section-head { display:flex; align-items:center; gap:9px; margin-bottom:14px; }
+        .section-head { display:flex; align-items:center; gap:7px; margin-bottom:8px; }
         .section-head > .icon { width:16px; height:16px; color:var(--accent); flex-shrink:0; }
         .section-title { margin:0; font-size:calc(13px * var(--font-scale)); font-weight:700; color:var(--text); letter-spacing:.2px; }
         .section-kicker { display:inline-flex; align-items:center; gap:5px; margin-inline-start:auto; font-size:calc(10.5px * var(--font-scale)); color:var(--text-muted); letter-spacing:.04em; }
@@ -3314,9 +3314,9 @@ HTML_TEMPLATE = """
         /* قائمة الترتيب بجانب العنوان: قصيرة وملاصقة. */
         .section-controls { align-items:center; gap:6px; flex-wrap:nowrap; }
         .browser-sort-select { background:var(--bg); color:var(--text);
-            border:1px solid var(--border); border-radius:6px; padding:2px 6px;
-            font-size:calc(11px * var(--font-scale)); line-height:1.2; min-width:0;
-            width:auto; max-width:100px; height:24px; min-height:24px; cursor:pointer; }
+            border:1px solid var(--border); border-radius:6px; padding:1px 5px;
+            font-size:calc(10.5px * var(--font-scale)); line-height:1.15; min-width:0;
+            width:auto; max-width:92px; height:22px; min-height:22px; cursor:pointer; }
         .section-controls .select-all-check input { width:18px; height:18px;
             margin:0; accent-color:var(--accent); flex-shrink:0; }
         .section-controls .select-all-check { font-size:0; } /*只有 checkbox, لا كلمة*/
@@ -3971,7 +3971,7 @@ HTML_TEMPLATE = """
         /* ONE move control: «نقل إلى…» opens the same sheet the row chip does, and
            that sheet starts with «بدون مجلد», so it is also the way out. Two
            icons for in/out were two guesses at what the symbol meant. */
-        .bulk-move { height:30px; min-height:30px; padding:0 9px; flex:0 0 auto;
+        .bulk-move { height:32px; min-height:32px; padding:0 9px; flex:0 0 auto;
             border:0; border-radius:0; background:none; color:var(--text);
             display:inline-flex; align-items:center; justify-content:center; gap:6px;
             font-family:inherit; font-size:calc(11px * var(--font-scale)); font-weight:500;
@@ -3980,7 +3980,7 @@ HTML_TEMPLATE = """
         .bulk-move:hover:not(:disabled) { color:var(--accent-text); }
         .bulk-move:disabled { opacity:.45; cursor:not-allowed; }
         /* One tap removes every ticked row; the undo line keeps it safe. */
-        .bulk-remove { width:30px; height:30px; min-height:30px; padding:0; flex:0 0 30px;
+        .bulk-remove { width:32px; height:32px; min-height:32px; padding:0; flex:0 0 32px;
             border:0; border-radius:0; background:none; color:var(--text-muted);
             display:inline-flex; align-items:center; justify-content:center; cursor:pointer; }
         .bulk-remove:hover:not(:disabled), .bulk-remove:active:not(:disabled) { color:var(--danger-ink);
@@ -4238,16 +4238,16 @@ HTML_TEMPLATE = """
     <section class="section">
         <div class="section-head">
             <svg class="icon" viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>
-            <h2 class="section-title" style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;">متصفح الملفات<span id="searchSpeedBadge" class="search-speed-chip" title="بحث فوري"><svg class="icon" viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>فوري</span></h2>
+            <h2 class="section-title" style="display:flex;align-items:center;gap:2px;flex-wrap:nowrap;">متصفح الملفات<span id="searchSpeedBadge" class="search-speed-chip" title="بحث فوري"><svg class="icon" viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>فوري</span></h2>
             <div class="section-controls" style="margin-inline-start:auto; display:flex; align-items:center;">
+                <select id="sourceSort" class="browser-sort-select" aria-label="ترتيب الملفات">
+                    <option value="date_desc">الأحدث</option>
+                    <option value="date_asc">الأقدم</option>
+                    <option value="name">الاسم</option>
+                </select>
                 <label class="select-all-check" style="display:flex; align-items:center; cursor:pointer;">
                     <input type="checkbox" id="selectAllBtn" onclick="toggleSelectAllInView()" aria-label="تحديد كل ما هو معروض الآن" title="تحديد كل ما هو معروض الآن في هذا المجلد">
                 </label>
-                <select id="sourceSort" class="browser-sort-select" aria-label="ترتيب الملفات">
-                    <option value="name">الاسم</option>
-                    <option value="date_desc">الأحدث</option>
-                    <option value="date_asc">الأقدم</option>
-                </select>
             </div>
         </div>
         <!-- Search and browsing are one flow: the search row and the optional
@@ -8339,9 +8339,9 @@ HTML_TEMPLATE = """
         allLabel.appendChild(allCheck);
         allLabel.appendChild(allText);
         allLabel.appendChild(count);
+        bar.appendChild(allLabel);
         bar.appendChild(moveButton);
         bar.appendChild(removeButton);
-        bar.appendChild(allLabel);
         host.appendChild(bar);
     }
 
