@@ -1238,6 +1238,13 @@ class PageControlsTests(unittest.TestCase):
         self.assertIn('function syncSelectAllButton()', self.html)
         self.assertEqual(self.html.count('<script>'), 1)
 
+    def test_source_browser_exposes_parent_range_and_folder_only_selection(self):
+        self.assertIn('class="item-parent"', self.html)
+        self.assertIn('id="rangeSelectBtn"', self.html)
+        self.assertIn('function toggleRangeSelectionMode()', self.html)
+        self.assertIn('function selectFolderAsContainer(path)', self.html)
+        self.assertIn("selectionState === 'mixed'", self.html)
+
     def test_report_prints_a_human_duration_never_raw_seconds(self):
         self.assertIn('function humanDuration(', self.html)
         self.assertNotIn("data.copy_seconds + ' ث'", self.html)
@@ -1268,7 +1275,7 @@ class PageControlsTests(unittest.TestCase):
         self.assertIn('id="ico-arrow-down"', self.html)
         # The pair is a column, not a row, and the order number was removed.
         self.assertIn('.order-ctl { display:flex; flex-direction:column;', self.html)
-        self.assertIn('.order-btn:active:not(:disabled) { transform:scale(.9);', self.html)
+        self.assertIn('.order-btn:active:not(:disabled) { transform:scale(.85);', self.html)
         self.assertNotIn('.order-num', self.html)
         # The arrows are the first cell of the row (the far edge in RTL), before
         # the row checkbox; a plain file keeps the empty slot so names align.
@@ -1357,11 +1364,11 @@ class PageControlsTests(unittest.TestCase):
         self.assertIn('if (!pathsArray.length) bulkSelectedPaths.clear();', self.html)
 
     def test_new_copy_folder_only_takes_the_ticked_rows(self):
-        # Creating a folder never force-assigns the whole ungrouped selection.
+        # A new folder starts empty; assigning selected rows is an explicit action.
         self.assertIn('function startNewGroup()', self.html)
-        self.assertIn('let ticked = Array.from(bulkSelectedPaths).map(function(key) {', self.html)
-        self.assertNotIn('let targets = ticked.length ? ticked : Array.from(selectedPaths.keys()).filter',
-                         self.html)
+        self.assertIn('queueTree.push(created);', self.html)
+        self.assertIn('bulkSelectedPaths.clear();', self.html)
+        self.assertNotIn('let ticked = Array.from(bulkSelectedPaths)', self.html)
         self.assertIn('ثم اسحب العناصر إليه', self.html)
         # An empty created folder is legal and is created on the destination.
         self.assertIn("out.push({dest: rel, paths: []});", self.html)
@@ -1431,7 +1438,7 @@ class PageControlsTests(unittest.TestCase):
         # beside it; the row label already says the list is sorted by date.
         self.assertNotIn('التاريخ (الأحدث أولاً)', self.html)
         self.assertNotIn('التاريخ (الأقدم أولاً)', self.html)
-        self.assertIn('max-width:min(34vw, 130px)', self.html)
+        self.assertIn('width:76px; max-width:24vw;', self.html)
 
     def test_page_offers_the_resume_button_and_request(self):
         self.assertIn('id="resumeCopyBtn"', self.html)

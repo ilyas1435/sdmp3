@@ -1,0 +1,236 @@
+// Exercise the real source-selection and folder-name UI in headless Chromium.
+const assert = require('node:assert/strict');
+const {spawn} = require('node:child_process');
+const {mkdtempSync, rmSync} = require('node:fs');
+const {tmpdir} = require('node:os');
+const {join} = require('node:path');
+const net = require('node:net');
+
+const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+async function main() {
+    const server = net.createServer();
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    const debugPort = server.address().port;
+    await new Promise(resolve => server.close(resolve));
+    const profile = mkdtempSync(join(tmpdir(), 'sdmp3-source-browser-'));
+    const chrome = spawn(process.env.CHROMIUM || '/repl/tools/bin/chromium', [
+        '--headless', '--no-sandbox', '--disable-dev-shm-usage',
+        '--no-first-run', '--disable-background-networking',
+        `--remote-debugging-port=${debugPort}`, `--user-data-dir=${profile}`,
+        'about:blank',
+    ], {stdio: 'ignore'});
+    let socket;
+    try {
+        let pages;
+        for (let i = 0; i < 100; i++) {
+            try {
+                pages = await (await fetch(`http://127.0.0.1:${debugPort}/json/list`)).json();
+                if (pages.some(page => page.type === 'page')) break;
+            } catch (_) {}
+            await delay(100);
+        }
+        assert(pages, 'Chromium failed to start');
+        socket = new WebSocket(pages.find(page => page.type === 'page').webSocketDebuggerUrl);
+        await new Promise((resolve, reject) => {
+            socket.addEventListener('open', resolve, {once: true});
+            socket.addEventListener('error', reject, {once: true});
+        });
+        let sequence = 0;
+        const pending = new Map();
+        const exceptions = [];
+        socket.addEventListener('message', event => {
+            const message = JSON.parse(event.data);
+            if (message.method === 'Runtime.exceptionThrown') {
+                exceptions.push(message.params.exceptionDetails);
+            }
+            const request = pending.get(message.id);
+            if (!request) return;
+            pending.delete(message.id);
+            if (message.error) request.reject(new Error(JSON.stringify(message.error)));
+            else request.resolve(message.result);
+        });
+        const send = (method, params = {}) => new Promise((resolve, reject) => {
+            const id = ++sequence;
+            pending.set(id, {resolve, reject});
+            socket.send(JSON.stringify({id, method, params}));
+        });
+        const evaluate = async expression => {
+            const result = await send('Runtime.evaluate', {
+                expression, returnByValue: true, awaitPromise: true,
+            });
+            if (result.exceptionDetails) throw new Error(JSON.stringify(result.exceptionDetails));
+            return result.result.value;
+        };
+        const waitFor = async expression => {
+            for (let i = 0; i < 100; i++) {
+                if (await evaluate(expression)) return;
+                await delay(100);
+            }
+            throw new Error('Timed out: ' + expression);
+        };
+        await send('Runtime.enable');
+        await send('Page.navigate', {url: process.env.SDMP3_TEST_URL});
+        await waitFor("document.readyState === 'complete' && typeof handleSourceCheckboxChange === 'function'");
+
+        const data = JSON.parse(process.env.SDMP3_SOURCE_CASE);
+        const parentMarkup = await evaluate(
+            `itemRowHtml(${JSON.stringify({
+                path: data.searchPath, name: 'مرئيات', is_dir: true,
+            })}, {searchMode:true})`
+        );
+        assert(parentMarkup.includes('الأب: رياضيات'), parentMarkup);
+        assert(parentMarkup.includes('class="item-parent"'), parentMarkup);
+
+        await evaluate(`(() => {
+            selectedPaths.clear(); excludedPaths.clear(); queueTree = [];
+            const tree = document.getElementById('treeContainer');
+            appendItemRows(tree, [{path:${JSON.stringify(data.container)}, name:'حاوية', is_dir:true}]);
+            const cb = tree.querySelector('.checkbox');
+            cb.checked = true;
+            toggleSelect(cb, true);
+        })()`);
+        let full = await evaluate(`({
+            selected: isPathSelected(${JSON.stringify(data.container)}),
+            mode: document.querySelector('#treeContainer .checkbox').dataset.selectionMode
+        })`);
+        assert.equal(full.selected, true);
+        assert.equal(full.mode, 'full');
+
+        await evaluate(`(async () => {
+            const cb = document.querySelector('#treeContainer .checkbox');
+            cb.checked = false;
+            await toggleSelect(cb, true);
+        })()`);
+        await waitFor(`excludedPaths.has(${JSON.stringify(data.childFolder)})`);
+        const containerOnly = await evaluate(`({
+            folder: isPathSelected(${JSON.stringify(data.container)}),
+            child: isPathSelected(${JSON.stringify(data.childFolder)}),
+            excludes: Array.from(excludedPaths),
+            mixed: document.querySelector('#treeContainer .checkbox').indeterminate
+        })`);
+        assert.equal(containerOnly.folder, true, JSON.stringify(containerOnly));
+        assert.equal(containerOnly.child, false, JSON.stringify(containerOnly));
+        assert(containerOnly.excludes.includes(data.childFolder), JSON.stringify(containerOnly));
+        assert(containerOnly.excludes.includes(data.childFile), JSON.stringify(containerOnly));
+        assert.equal(containerOnly.mixed, true, JSON.stringify(containerOnly));
+
+        await evaluate(`(() => {
+            const tree = document.getElementById('treeContainer');
+            appendItemRows(tree, [{path:${JSON.stringify(data.childFolder)}, name:'مختار', is_dir:true}]);
+            const cb = tree.querySelector('.checkbox');
+            cb.checked = true;
+            toggleSelect(cb, true);
+        })()`);
+        const restoredChild = await evaluate(`({
+            selected: isPathSelected(${JSON.stringify(data.childFolder)}),
+            stillExcluded: excludedPaths.has(${JSON.stringify(data.childFolder)})
+        })`);
+        assert.equal(restoredChild.selected, true, JSON.stringify(restoredChild));
+        assert.equal(restoredChild.stillExcluded, false, JSON.stringify(restoredChild));
+
+        await evaluate(`(async () => {
+            const tree = document.getElementById('treeContainer');
+            appendItemRows(tree, [{path:${JSON.stringify(data.container)}, name:'حاوية', is_dir:true}]);
+            let cb = tree.querySelector('.checkbox');
+            cb.checked = false;
+            await toggleSelect(cb, true);
+            cb = tree.querySelector('.checkbox');
+            cb.checked = true;
+            await toggleSelect(cb, true);
+        })()`);
+        const cycledFolder = await evaluate(`({
+            selected: isPathSelected(${JSON.stringify(data.container)}),
+            excludes: Array.from(excludedPaths)
+        })`);
+        assert.equal(cycledFolder.selected, true, JSON.stringify(cycledFolder));
+        assert.equal(cycledFolder.excludes.length, 0, JSON.stringify(cycledFolder));
+
+        await evaluate(`(() => {
+            selectedPaths.clear(); excludedPaths.clear(); queueTree = [];
+            rangeSelectionEnabled = false; rangeAnchorPath = '';
+            const tree = document.getElementById('treeContainer');
+            appendItemRows(tree, ${JSON.stringify(data.rangeItems)});
+            toggleRangeSelectionMode();
+            const boxes = visibleSourceCheckboxes();
+            rangeSelectionTap(boxes[0], false, false, false);
+            rangeSelectionTap(boxes[2], false, false, false);
+        })()`);
+        const ranged = await evaluate(`({
+            paths: Array.from(selectedPaths.keys()),
+            active: document.getElementById('rangeSelectBtn').getAttribute('aria-pressed')
+        })`);
+        assert.deepEqual(ranged.paths, data.rangeItems.map(item => item.path), JSON.stringify(ranged));
+        assert.equal(ranged.active, 'true');
+
+        const reversedRange = await evaluate(`(() => {
+            selectedPaths.clear(); excludedPaths.clear(); queueTree = [];
+            toggleRangeSelectionMode();
+            toggleRangeSelectionMode();
+            const tree = document.getElementById('treeContainer');
+            appendItemRows(tree, ${JSON.stringify(data.rangeItems)});
+            const boxes = visibleSourceCheckboxes();
+            rangeSelectionTap(boxes[2], false, false, false);
+            rangeSelectionTap(boxes[0], false, false, false);
+            return Array.from(selectedPaths.keys());
+        })()`);
+        assert.deepEqual(reversedRange, data.rangeItems.map(item => item.path), JSON.stringify(reversedRange));
+
+        const autocomplete = await evaluate(`(async () => {
+            selectedPaths.clear(); excludedPaths.clear(); queueTree = [];
+            document.getElementById('selectedModal').style.display = 'flex';
+            document.getElementById('custom_dest_path').value = ${JSON.stringify(data.destination)};
+            groupSuggestionCache.delete(${JSON.stringify(data.destination)});
+            groupSuggestionRequests.delete(${JSON.stringify(data.destination)});
+            startNewGroup();
+            const input = document.getElementById('gtRenameInput');
+            input.value = '';
+            groupRename.value = '';
+            refreshGroupNameSuggestions(input);
+            await new Promise(resolve => setTimeout(resolve, 250));
+            return Array.from(document.querySelectorAll('#gtRenameSuggestions .queue-name-suggestion'))
+                .map(node => node.textContent);
+        })()`);
+        assert(autocomplete.includes('Music'), JSON.stringify(autocomplete));
+        assert(autocomplete.includes('Movies'), JSON.stringify(autocomplete));
+        assert(!autocomplete.includes('Deep'), JSON.stringify(autocomplete));
+
+        const rootDrop = await evaluate(`(() => {
+            cancelGroupRename();
+            queueTree = [makeCreatedNode('Outer')];
+            const inner = makeCreatedNode('Inner');
+            queueTree[0].children.push(inner);
+            renderGroupUI();
+            const list = document.getElementById('selectedList');
+            const rect = list.getBoundingClientRect();
+            const target = dropTargetFor({closest: () => null}, {
+                x: rect.left + 2, y: rect.top + 2
+            });
+            const applied = applyQueueDrop(target, {value: String(inner.id)});
+            const toggle = queueNodeRow(queueTree[0], 0, null)
+                .querySelector('.selected-browse-toggle');
+            return {
+                rootTarget: !!(target && target.root),
+                applied,
+                innerAtRoot: queueTree.some(node => node.id === inner.id),
+                openChevron: toggle.classList.contains('open')
+            };
+        })()`);
+        assert.equal(rootDrop.rootTarget, true, JSON.stringify(rootDrop));
+        assert.equal(rootDrop.applied, true, JSON.stringify(rootDrop));
+        assert.equal(rootDrop.innerAtRoot, true, JSON.stringify(rootDrop));
+        assert.equal(rootDrop.openChevron, true, JSON.stringify(rootDrop));
+        assert.deepEqual(exceptions, [], JSON.stringify(exceptions));
+        console.log('Source browser: parent labels, tri-state folders, touch ranges, one-level autocomplete and root drop passed.');
+    } finally {
+        if (socket) socket.close();
+        chrome.kill('SIGTERM');
+        await Promise.race([
+            new Promise(resolve => chrome.once('exit', resolve)), delay(3000),
+        ]);
+        if (chrome.exitCode === null) chrome.kill('SIGKILL');
+        rmSync(profile, {recursive: true, force: true, maxRetries: 5, retryDelay: 100});
+    }
+}
+
+main().catch(error => { console.error(error); process.exitCode = 1; });

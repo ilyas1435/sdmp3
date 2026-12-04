@@ -3312,14 +3312,39 @@ HTML_TEMPLATE = """
         .browser-head { border:1px solid var(--field-line); border-bottom:0; border-radius:10px 10px 0 0;
             background:var(--surface-field); }
         /* قائمة الترتيب بجانب العنوان: قصيرة وملاصقة. */
-        .section-controls { align-items:center; gap:6px; flex-wrap:nowrap; }
-        .browser-sort-select { background:var(--bg); color:var(--text);
-            border:1px solid var(--border); border-radius:6px; padding:1px 5px;
-            font-size:calc(10.5px * var(--font-scale)); line-height:1.15; min-width:0;
-            width:auto; max-width:92px; height:22px; min-height:22px; cursor:pointer; }
-        .section-controls .select-all-check input { width:18px; height:18px;
-            margin:0; accent-color:var(--accent); flex-shrink:0; }
-        .section-controls .select-all-check { font-size:0; } /*只有 checkbox, لا كلمة*/
+        .section-controls { align-items:center; gap:5px; flex-wrap:wrap; }
+        .browser-sort-control { display:flex; align-items:center; gap:4px; height:30px;
+            padding:0 7px; border:1px solid var(--field-line); border-radius:9px;
+            background:var(--surface-field); color:var(--text-muted); }
+        .browser-sort-control:focus-within { border-color:var(--accent); box-shadow:0 0 0 2px var(--accent-soft); }
+        .browser-sort-control > .icon { width:14px; height:14px; flex:0 0 14px; color:var(--accent); }
+        .browser-sort-select { appearance:none; background:transparent; color:var(--text);
+            border:0; border-radius:0; padding:0; margin:0; outline:0; box-shadow:none;
+            font-size:calc(10.5px * var(--font-scale)); line-height:1.2; min-width:0;
+            width:76px; max-width:24vw; height:26px; min-height:26px; cursor:pointer; }
+        .browser-sort-select:focus { border:0; box-shadow:none; }
+        .browser-sort-select option { background:var(--surface-card); color:var(--text); }
+        .section-controls .select-all-check { display:inline-flex; align-items:center; gap:5px;
+            min-height:30px; padding:0 8px; border:1px solid var(--field-line); border-radius:9px;
+            background:var(--surface-field); color:var(--text-muted); cursor:pointer;
+            font-size:calc(10px * var(--font-scale)); font-weight:600; margin:0; }
+        .section-controls .select-all-check:hover { border-color:var(--accent-line); color:var(--text); }
+        .section-controls .select-all-check input { appearance:auto; width:16px; height:16px;
+            padding:0; margin:0; accent-color:var(--accent); flex:0 0 16px; cursor:pointer; }
+        .range-select-btn { display:inline-flex; align-items:center; justify-content:center; gap:4px;
+            min-height:30px; padding:0 8px; border:1px solid var(--field-line); border-radius:9px;
+            background:var(--surface-field); color:var(--text-muted); cursor:pointer;
+            font-size:calc(10px * var(--font-scale)); font-weight:600; white-space:nowrap; }
+        .range-select-btn .icon { width:14px; height:14px; }
+        .range-select-btn:hover, .range-select-btn.is-active {
+            border-color:var(--accent-line); background:var(--accent-soft); color:var(--accent-text); }
+        .range-select-hint { flex-basis:100%; text-align:end; color:var(--accent-text);
+            font-size:calc(10px * var(--font-scale)); line-height:1.3; padding-inline-end:4px; }
+        .search-speed-chip { display:inline-flex; align-items:center; gap:2px; flex:0 0 auto;
+            margin-inline-start:4px; padding:1px 5px; border:1px solid var(--accent-line);
+            border-radius:999px; color:var(--accent-text); background:var(--accent-soft);
+            font-size:calc(8.5px * var(--font-scale)); line-height:1.25; font-weight:700; }
+        .search-speed-chip .icon { width:10px; height:10px; color:var(--accent); }
         /* Input + two icon buttons on one line. The magnifier button is gone:
            Enter runs the search, so a third control was only stealing width
            from the field. The two neighbours are 36px — big enough to hit. */
@@ -3407,10 +3432,19 @@ HTML_TEMPLATE = """
         .item-row { display: flex; align-items: center; padding: 9px 8px; border-radius: 8px; border-bottom: 1px solid var(--border); min-width: max-content; transition: background-color 0.15s; }
         .item-row:last-child { border-bottom: none; }
         .item-row:hover { background: var(--surface-card-2); }
+        .item-row.range-anchor { outline:1px solid var(--accent-line); outline-offset:-1px;
+            background:var(--accent-soft); }
         .toggle-btn { background: none; border: none; color: var(--text-muted); cursor: pointer; font-size: calc(12px * var(--font-scale)); width: 26px; height: 26px; padding: 0; flex-shrink:0; }
         .excluded-badge { color: var(--warning); font-size: calc(11px * var(--font-scale)); margin-right: 8px; background: var(--warning-soft); border: 1px solid var(--warning-line); padding: 2px 6px; border-radius: 6px;}
         .checkbox { accent-color: var(--accent); width: 18px; height: 18px; margin: 0 10px; flex-shrink: 0; cursor: pointer;}
         .item-name { cursor: pointer; display: flex; align-items: center; gap: 8px; white-space: nowrap; padding-right: 6px; color: var(--text); font-size:calc(14px * var(--font-scale)); flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; }
+        .item-name-stack { display:flex; flex-direction:column; align-items:flex-start; gap:1px;
+            min-width:0; overflow:hidden; }
+        .item-name-label { display:inline-flex; align-items:center; gap:4px; min-width:0;
+            overflow:hidden; text-overflow:ellipsis; }
+        .item-parent { display:block; max-width:100%; overflow:hidden; text-overflow:ellipsis;
+            color:var(--text-muted); opacity:.78; font-size:calc(10px * var(--font-scale));
+            line-height:1.25; font-weight:400; }
         .children { margin-right: 24px; display: none; border-right: 1px solid var(--border); padding-right: 12px; }
         .children.open { display: block; }
 
@@ -3902,9 +3936,19 @@ HTML_TEMPLATE = """
         .qbtn:hover { color:var(--accent-text); border-color:var(--accent-line); }
         .qbtn.danger:hover { color:var(--danger-ink); border-color:var(--danger-line); }
         .qbtn .icon { width:14px; height:14px; }
-        .queue-rename { flex:1 1 auto; min-width:0; margin:0; padding:3px 8px; border-radius:7px;
+        .queue-rename-wrap { position:relative; flex:1 1 auto; min-width:0; }
+        .queue-rename { width:100%; flex:1 1 auto; min-width:0; margin:0; padding:3px 8px; border-radius:7px;
             border:1px solid var(--accent); background:var(--surface-field); color:var(--text);
             font-family:inherit; font-size:calc(12.5px * var(--font-scale)); }
+        .queue-name-suggestions { position:absolute; z-index:30; top:calc(100% + 3px); inset-inline:0;
+            max-height:180px; overflow:auto; padding:4px; border:1px solid var(--field-line);
+            border-radius:9px; background:var(--surface-card); box-shadow:0 8px 22px rgba(0,0,0,.24); }
+        .queue-name-suggestions[hidden] { display:none; }
+        .queue-name-suggestion { display:block; width:100%; min-height:36px; padding:7px 9px;
+            border:0; border-radius:6px; background:transparent; color:var(--text);
+            text-align:start; font:inherit; cursor:pointer; }
+        .queue-name-suggestion:hover, .queue-name-suggestion:focus-visible {
+            outline:0; background:var(--accent-soft); color:var(--accent-text); }
         /* Children of a container: indented behind one hairline rail, so depth is
            shape rather than colour. Depth 1/2/3 are the only levels drawn. */
         .queue-children { display:flex; flex-direction:column; margin:0 0 4px;
@@ -4237,16 +4281,34 @@ HTML_TEMPLATE = """
     <section class="section">
         <div class="section-head">
             <svg class="icon" viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>
-            <h2 class="section-title" style="display:flex;align-items:center;gap:2px;flex-wrap:nowrap;">متصفح الملفات<span id="searchSpeedBadge" class="search-speed-chip" title="بحث فوري"><svg class="icon" viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>فوري</span></h2>
+            <h2 class="section-title" style="display:flex;align-items:center;gap:2px;flex-wrap:nowrap;">متصفح الملفات<span id="searchSpeedBadge" class="search-speed-chip" title="نتائج من الفهرس المحلي"><svg class="icon" viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>فوري</span></h2>
             <div class="section-controls" style="margin-inline-start:auto; display:flex; align-items:center;">
-                <select id="sourceSort" class="browser-sort-select" aria-label="ترتيب الملفات">
-                    <option value="date_desc">الأحدث</option>
-                    <option value="date_asc">الأقدم</option>
-                    <option value="name">الاسم</option>
-                </select>
-                <label class="select-all-check" style="display:flex; align-items:center; cursor:pointer;">
-                    <input type="checkbox" id="selectAllBtn" onclick="toggleSelectAllInView()" aria-label="تحديد كل ما هو معروض الآن" title="تحديد كل ما هو معروض الآن في هذا المجلد">
+                <label class="browser-sort-control" title="ترتيب الملفات والمجلدات">
+                    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M8 4v16"></path><path d="m5 7 3-3 3 3"></path>
+                        <path d="M16 20V4"></path><path d="m13 17 3 3 3-3"></path>
+                    </svg>
+                    <select id="sourceSort" class="browser-sort-select" aria-label="ترتيب الملفات">
+                        <option value="date_desc">الأحدث</option>
+                        <option value="date_asc">الأقدم</option>
+                        <option value="name">الاسم</option>
+                    </select>
                 </label>
+                <button type="button" id="rangeSelectBtn" class="range-select-btn"
+                    onclick="toggleRangeSelectionMode()" aria-pressed="false"
+                    aria-label="تحديد نطاق باللمس" title="تحديد نطاق: اختر البداية ثم النهاية">
+                    <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M7 3H4a1 1 0 0 0-1 1v3"></path><path d="M17 3h3a1 1 0 0 1 1 1v3"></path>
+                        <path d="M3 17v3a1 1 0 0 0 1 1h3"></path><path d="M21 17v3a1 1 0 0 1-1 1h-3"></path>
+                        <path d="M8 8h8M8 12h8M8 16h5"></path>
+                    </svg>
+                    <span>مدى</span>
+                </button>
+                <label class="select-all-check" style="display:flex; align-items:center; cursor:pointer;">
+                    <input type="checkbox" id="selectAllBtn" onchange="toggleSelectAllInView()" aria-label="تحديد كل ما هو معروض الآن" title="تحديد كل ما هو معروض الآن في هذا المجلد">
+                    <span>الكل</span>
+                </label>
+                <span id="rangeSelectHint" class="range-select-hint" aria-live="polite" style="display:none;"></span>
             </div>
         </div>
         <!-- Search and browsing are one flow: the search row and the optional
@@ -4440,6 +4502,7 @@ HTML_TEMPLATE = """
 
         <div id="bulkBarHost" class="bulk-assign-bar-host"></div>
         <div id="bulkUndo" class="bulk-undo" role="status" aria-live="polite" style="display:none;"></div>
+        <div id="groupStatusHint" class="check-hint" role="status" aria-live="polite" style="display:none;"></div>
         <div id="selectedList" class="selected-list"></div>
     </div>
 </div>
@@ -4986,6 +5049,11 @@ HTML_TEMPLATE = """
     let selectedPaths = new Map();
     let excludedPaths = new Set();
     let bulkSelectedPaths = new Set();
+    let rangeSelectionEnabled = false;
+    let rangeAnchorPath = '';
+    let groupSuggestionCache = new Map();
+    let groupSuggestionRequests = new Map();
+    let pendingContainerSelections = new Set();
     let activeSavedOperationId = '';
     let activeSavedOperationName = '';
     let savedOperationLoadingId = '';
@@ -5033,9 +5101,36 @@ HTML_TEMPLATE = """
         return true;
     }
 
+    function isPathPartiallySelected(path) {
+        if (!isPathSelected(path)) return false;
+        for (let excl of excludedPaths) {
+            if (excl.startsWith(path + '/')) return true;
+        }
+        return Array.from(selectedPaths.keys()).some(function(root) {
+            return root !== path && root.startsWith(path + '/') && isPathSelected(root);
+        });
+    }
+
+    function sourceCheckboxState(path, isDir) {
+        if (!isPathSelected(path)) return 'none';
+        return isDir && isPathPartiallySelected(path) ? 'mixed' : 'full';
+    }
+
+    function syncSourceCheckbox(cb, isDir) {
+        if (!cb || !cb.value) return;
+        let state = sourceCheckboxState(cb.value, isDir);
+        cb.checked = state !== 'none';
+        cb.indeterminate = state === 'mixed';
+        cb.dataset.selectionMode = state;
+        cb.setAttribute('aria-checked', state === 'mixed' ? 'mixed' : (state === 'full' ? 'true' : 'false'));
+    }
+
     function isPathExplicitlyExcluded(path) { return excludedPaths.has(path); }
 
     function includePath(path, isDir) {
+        let insideExcludedAncestor = Array.from(excludedPaths).some(function(excl) {
+            return path.startsWith(excl + '/');
+        });
         excludedPaths.delete(path);
         for (let excl of Array.from(excludedPaths)) {
             if (excl.startsWith(path + '/')) excludedPaths.delete(excl);
@@ -5044,11 +5139,15 @@ HTML_TEMPLATE = """
         for (let root of selectedPaths.keys()) {
             if (path.startsWith(root + '/')) { hasAncestorRoot = true; break; }
         }
-        if (!hasAncestorRoot) {
+        // If a selected ancestor excludes this branch, keep the branch as its
+        // own root. The parent copy skips the excluded child, then this root is
+        // copied separately; ordinary children of selected folders stay folded
+        // into the parent so they are never copied twice.
+        if (!hasAncestorRoot || insideExcludedAncestor) {
             selectedPaths.set(path, isDir);
-            for (let root of Array.from(selectedPaths.keys())) {
-                if (root !== path && root.startsWith(path + '/')) selectedPaths.delete(root);
-            }
+        }
+        for (let root of Array.from(selectedPaths.keys())) {
+            if (root !== path && root.startsWith(path + '/')) selectedPaths.delete(root);
         }
     }
 
@@ -5073,7 +5172,11 @@ HTML_TEMPLATE = """
     }
 
     function refreshCheckboxStates() {
-        document.querySelectorAll('.checkbox').forEach(cb => { if(cb.value && cb.value.startsWith('/')) cb.checked = isPathSelected(cb.value); });
+        document.querySelectorAll('.checkbox').forEach(function(cb) {
+            if (cb.value && cb.value.startsWith('/')) {
+                syncSourceCheckbox(cb, checkboxIsFolder(cb));
+            }
+        });
         document.getElementById('selectedCount').textContent = String(selectedPaths.size);
         pruneSelectedBrowseState();
         if (selectedPaths.size === 0) {
@@ -5723,6 +5826,7 @@ HTML_TEMPLATE = """
         row.appendChild(iconEl);
 
         if (isCreated && groupRename && groupRename.id === node.id) {
+            let renameWrap = queueEl('div', 'queue-rename-wrap');
             let input = document.createElement('input');
             input.type = 'text';
             input.id = 'gtRenameInput';
@@ -5731,7 +5835,13 @@ HTML_TEMPLATE = """
             input.autocomplete = 'off';
             input.setAttribute('aria-label', 'اسم المجلد');
             input.value = groupRename.value;
-            row.appendChild(input);
+            renameWrap.appendChild(input);
+            let suggestions = queueEl('div', 'queue-name-suggestions');
+            suggestions.id = 'gtRenameSuggestions';
+            suggestions.hidden = true;
+            suggestions.setAttribute('role', 'listbox');
+            renameWrap.appendChild(suggestions);
+            row.appendChild(renameWrap);
         } else {
             let nameEl = queueEl('div', 'truncate-text selected-row-name', itemName);
             nameEl.title = isCreated ? itemName : node.path;
@@ -5827,10 +5937,112 @@ HTML_TEMPLATE = """
             let save = document.querySelector('#selectedList button[data-act="rename-save"]');
             if (save) save.disabled = !!err;
             setGroupStatus(err || 'Enter يحفظ، Esc يلغي.');
+            refreshGroupNameSuggestions(input);
+        });
+        input.addEventListener('focus', function() { refreshGroupNameSuggestions(input); });
+        input.addEventListener('blur', function() {
+            setTimeout(function() {
+                let list = document.getElementById('gtRenameSuggestions');
+                if (list && !list.contains(document.activeElement)) list.hidden = true;
+            }, 100);
         });
         input.addEventListener('keydown', function(e) {
             if (e.key === 'Enter') { e.preventDefault(); commitGroupRename(); }
             else if (e.key === 'Escape') { e.preventDefault(); cancelGroupRename(); }
+            else if (e.key === 'ArrowDown') {
+                let first = document.querySelector('#gtRenameSuggestions .queue-name-suggestion');
+                if (first) { e.preventDefault(); first.focus(); }
+            }
+        });
+    }
+
+    function renderGroupNameSuggestions(input, names, destination) {
+        let list = document.getElementById('gtRenameSuggestions');
+        if (!list || !input || !groupRename) return;
+        let query = String(input.value || '').trim().toLocaleLowerCase();
+        let matches = (names || []).filter(function(name) {
+            return !query || name.toLocaleLowerCase().indexOf(query) === 0;
+        }).slice(0, 8);
+        list.innerHTML = '';
+        if (!matches.length || document.getElementById('custom_dest_path').value.trim() !== destination) {
+            list.hidden = true;
+            return;
+        }
+        matches.forEach(function(name) {
+            let option = queueEl('button', 'queue-name-suggestion', name);
+            option.type = 'button';
+            option.setAttribute('role', 'option');
+            option.addEventListener('pointerdown', function(event) { event.preventDefault(); });
+            option.addEventListener('click', function() {
+                input.value = name;
+                groupRename.value = name;
+                list.hidden = true;
+                let err = groupRenameError(name);
+                let save = document.querySelector('#selectedList button[data-act="rename-save"]');
+                if (save) save.disabled = !!err;
+                setGroupStatus(err || 'Enter يحفظ، Esc يلغي.');
+                input.focus();
+                input.setSelectionRange(name.length, name.length);
+            });
+            option.addEventListener('keydown', function(event) {
+                if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp' && event.key !== 'Escape') return;
+                event.preventDefault();
+                let options = Array.from(list.querySelectorAll('.queue-name-suggestion'));
+                let index = options.indexOf(option);
+                if (event.key === 'Escape') { list.hidden = true; input.focus(); return; }
+                let next = event.key === 'ArrowDown' ? index + 1 : index - 1;
+                if (next >= 0 && next < options.length) options[next].focus();
+                else if (event.key === 'ArrowUp') input.focus();
+            });
+            list.appendChild(option);
+        });
+        list.hidden = false;
+    }
+
+    function refreshGroupNameSuggestions(input) {
+        let destinationInput = document.getElementById('custom_dest_path');
+        let destination = destinationInput ? destinationInput.value.trim() : '';
+        let list = document.getElementById('gtRenameSuggestions');
+        if (!destination) {
+            if (list) list.hidden = true;
+            return;
+        }
+        let cached = groupSuggestionCache.get(destination);
+        if (cached && Date.now() - cached.at < 30000) {
+            renderGroupNameSuggestions(input, cached.names, destination);
+            return;
+        }
+        let pending = groupSuggestionRequests.get(destination);
+        if (pending) {
+            pending.then(function(names) {
+                renderGroupNameSuggestions(input, names, destination);
+            });
+            return;
+        }
+        let request = fetch('/api/items?path=' + encodeURIComponent(destination) + '&sort=name')
+            .then(function(response) {
+                if (!response.ok) throw new Error('تعذر قراءة الوجهة');
+                return response.json();
+            })
+            .then(function(data) {
+                let names = (Array.isArray(data.items) ? data.items : [])
+                    .filter(function(item) {
+                        return item && item.is_dir && typeof item.name === 'string' &&
+                            isDirectChildPath(destination, item.path);
+                    })
+                    .map(function(item) { return item.name; });
+                return names;
+            })
+            .catch(function() {
+                return [];
+            });
+        groupSuggestionRequests.set(destination, request);
+        request.then(function(names) {
+            if (groupSuggestionRequests.get(destination) === request) {
+                groupSuggestionRequests.delete(destination);
+                groupSuggestionCache.set(destination, {names: names, at: Date.now()});
+            }
+            renderGroupNameSuggestions(input, names, destination);
         });
     }
 
@@ -6624,7 +6836,7 @@ HTML_TEMPLATE = """
             let d = new Date(data.built_at * 1000);
             let timeStr = d.toLocaleTimeString('ar-EG', {hour: '2-digit', minute:'2-digit'});
             el.innerHTML = `<span style="color:var(--success);">${spriteIcon('ico-check')} مفهرس (${data.count} عنصر) — ${timeStr}</span>`;
-            badge.style.display = 'inline-block';
+            badge.style.display = 'inline-flex';
         } else {
             el.innerHTML = `<span style="color:var(--text-muted);">غير مفهرس — البحث سيكون أبطأ في المجلدات الكبيرة</span>`;
             badge.style.display = 'none';
@@ -6852,10 +7064,28 @@ HTML_TEMPLATE = """
     // The ONLY row renderer for the source browser. Browsing and search share
     // classes, checkbox namespace, actions and folder expansion; only the
     // checkbox handler differs (a search hit is also remembered in history).
+    function isDirectChildPath(parentPath, childPath) {
+        let base = String(parentPath || '');
+        while (base.length > 1 && base.endsWith('/')) base = base.slice(0, -1);
+        let prefix = base === '/' ? '/' : base + '/';
+        if (!String(childPath || '').startsWith(prefix)) return false;
+        return String(childPath).slice(prefix.length).indexOf('/') < 0;
+    }
+
+    function itemParentDetails(item) {
+        let path = String(item && item.path || '');
+        let slash = path.lastIndexOf('/');
+        let parentPath = slash > 0 ? path.slice(0, slash) : '/';
+        let parts = parentPath.split('/').filter(Boolean);
+        return {path: parentPath, name: parts.length ? parts[parts.length - 1] : '/'};
+    }
+
     function itemRowHtml(item, opts) {
         opts = opts || {};
-        let isChecked = isPathSelected(item.path) ? 'checked' : '';
+        let selectionState = sourceCheckboxState(item.path, !!item.is_dir);
+        let isChecked = selectionState !== 'none' ? 'checked' : '';
         let excludedMark = isPathExplicitlyExcluded(item.path) ? '<span class="excluded-badge">مستثنى</span>' : '';
+        let parent = opts.searchMode ? itemParentDetails(item) : null;
         // An archive found in search is shown with the folders (no size, no
         // expand arrow) but stays a FILE in the selection, because the copy
         // worker unpacks it. Marking it is_dir would break extraction entirely.
@@ -6870,9 +7100,17 @@ HTML_TEMPLATE = """
         return `
             <div class="item-row">
                 ${item.is_dir ? `<button class="toggle-btn" data-toggle="1" aria-label="فتح المجلد">${spriteIcon('ico-chevron-right')}</button>` : `<span style="width:26px;display:inline-block;"></span>`}
-                <input type="checkbox" class="checkbox" value="${esc(item.path)}" data-name="${esc(item.name)}" ${isChecked} onchange="${onChange}">
+                <input type="checkbox" class="checkbox" value="${esc(item.path)}" data-name="${esc(item.name)}"
+                    data-is-zip="${isZip ? '1' : '0'}" data-selection-mode="${selectionState}"
+                    aria-label="تحديد ${esc(item.name)}"
+                    aria-checked="${selectionState === 'mixed' ? 'mixed' : (selectionState === 'full' ? 'true' : 'false')}"
+                    ${isChecked} onchange="${onChange}">
                 <div class="item-name" ${nameAttrs}>
-                    ${item.is_dir ? iconDir : fileIcon(item.name)} <span>${esc(item.name)}</span>${excludedMark}
+                    ${item.is_dir ? iconDir : fileIcon(item.name)}
+                    <span class="item-name-stack">
+                        <span class="item-name-label"><span>${esc(item.name)}</span>${excludedMark}</span>
+                        ${parent ? `<span class="item-parent" title="${esc(parent.path)}">الأب: ${esc(parent.name)}</span>` : ''}
+                    </span>
                 </div>
                 ${(item.is_dir || isZip) ? '' : `<span class="file-size">${formatBytes(item.size || 0)}</span>`}
                 ${rowActionsHtml(item.path, item.name, item.is_dir)}
@@ -6888,6 +7126,15 @@ HTML_TEMPLATE = """
             let div = document.createElement('div');
             div.innerHTML = itemRowHtml(item, opts);
             parentElement.appendChild(div);
+            syncSourceCheckbox(div.querySelector('.checkbox'), !!item.is_dir);
+        });
+        syncSelectAllButton();
+    }
+
+    function syncRenderedSourceCheckboxes(root) {
+        if (!root) return;
+        root.querySelectorAll('.checkbox').forEach(function(cb) {
+            syncSourceCheckbox(cb, checkboxIsFolder(cb));
         });
         syncSelectAllButton();
     }
@@ -7130,10 +7377,151 @@ HTML_TEMPLATE = """
         }
     }
 
-    function toggleSelect(cb, isDir) {
-        if(cb.checked) includePath(cb.value, isDir);
-        else excludePath(cb.value);
+    function toggleRangeSelectionMode() {
+        rangeSelectionEnabled = !rangeSelectionEnabled;
+        rangeAnchorPath = '';
+        document.querySelectorAll('#treeContainer .item-row.range-anchor').forEach(function(row) {
+            row.classList.remove('range-anchor');
+        });
+        let button = document.getElementById('rangeSelectBtn');
+        let hint = document.getElementById('rangeSelectHint');
+        if (button) {
+            button.classList.toggle('is-active', rangeSelectionEnabled);
+            button.setAttribute('aria-pressed', rangeSelectionEnabled ? 'true' : 'false');
+            button.title = rangeSelectionEnabled
+                ? 'وضع النطاق مفعّل: اختر بداية ثم نهاية'
+                : 'تحديد نطاق باللمس';
+        }
+        if (hint) {
+            hint.textContent = rangeSelectionEnabled ? 'اختر العنصر الأول ثم الأخير لتحديد النطاق بينهما.' : '';
+            hint.style.display = rangeSelectionEnabled ? 'block' : 'none';
+        }
+    }
+
+    function rangeSelectionTap(cb, isDir, isZip, searchMode) {
+        let boxes = visibleSourceCheckboxes();
+        let clickedIndex = boxes.indexOf(cb);
+        if (clickedIndex < 0) {
+            rangeAnchorPath = '';
+            includePath(cb.value, isDir);
+            refreshCheckboxStates();
+            return;
+        }
+        let anchorIndex = boxes.findIndex(function(box) { return box.value === rangeAnchorPath; });
+        if (!rangeAnchorPath || anchorIndex < 0) {
+            rangeAnchorPath = cb.value;
+            document.querySelectorAll('#treeContainer .item-row.range-anchor').forEach(function(row) {
+                row.classList.remove('range-anchor');
+            });
+            let anchorRow = cb.closest ? cb.closest('.item-row') : null;
+            if (anchorRow) anchorRow.classList.add('range-anchor');
+            let hint = document.getElementById('rangeSelectHint');
+            if (hint) hint.textContent = 'حُددت البداية؛ اضغط العنصر الأخير لإضافة النطاق.';
+            return;
+        }
+        let first = Math.min(anchorIndex, clickedIndex);
+        let last = Math.max(anchorIndex, clickedIndex);
+        let historyItems = [];
+        for (let i = first; i <= last; i++) {
+            let box = boxes[i];
+            let folder = checkboxIsFolder(box);
+            let zip = box.dataset.isZip === '1';
+            includePath(box.value, folder);
+            if (searchMode) historyItems.push({
+                path: box.value, name: box.getAttribute('data-name') || '',
+                is_dir: folder, is_zip: zip
+            });
+        }
+        rangeAnchorPath = cb.value;
+        document.querySelectorAll('#treeContainer .item-row.range-anchor').forEach(function(row) {
+            row.classList.remove('range-anchor');
+        });
+        let nextAnchorRow = cb.closest ? cb.closest('.item-row') : null;
+        if (nextAnchorRow) nextAnchorRow.classList.add('range-anchor');
+        if (searchMode) rememberSearchSelection(historyItems);
         refreshCheckboxStates();
+        let hint = document.getElementById('rangeSelectHint');
+        if (hint) hint.textContent = 'تم تحديد ' + (last - first + 1) + ' عناصر؛ اختر نهاية أخرى أو أوقف وضع النطاق.';
+    }
+
+    function selectFolderAsContainer(path) {
+        if (pendingContainerSelections.has(path)) return Promise.resolve(false);
+        pendingContainerSelections.add(path);
+        return fetch('/api/items?path=' + encodeURIComponent(path) + '&sort=name')
+            .then(function(response) {
+                if (!response.ok) throw new Error('تعذر قراءة المجلد');
+                return response.json();
+            })
+            .then(function(data) {
+                let children = Array.isArray(data.items) ? data.items : [];
+                if (!children.length) {
+                    refreshCheckboxStates();
+                    setGroupStatus('المجلد فارغ؛ لا توجد محتويات لاستثنائها.');
+                    return false;
+                }
+                // Keep the folder itself selected. Each direct child is an
+                // exclusion, so the copy worker creates the container but skips
+                // its contents; tapping a child can then include that branch.
+                if (!Array.from(selectedPaths.keys()).some(function(root) {
+                    return path === root || path.startsWith(root + '/');
+                })) includePath(path, true);
+                excludedPaths.delete(path);
+                children.forEach(function(item) {
+                    if (!item || typeof item.path !== 'string' ||
+                        !isDirectChildPath(path, item.path)) return;
+                    excludedPaths.add(item.path);
+                    for (let excluded of Array.from(excludedPaths)) {
+                        if (excluded !== item.path && excluded.startsWith(item.path + '/')) {
+                            excludedPaths.delete(excluded);
+                        }
+                    }
+                });
+                refreshCheckboxStates();
+                return true;
+            })
+            .catch(function() {
+                refreshCheckboxStates();
+                setGroupStatus('تعذر قراءة محتويات المجلد؛ لم يتغير التحديد.');
+                return false;
+            })
+            .finally(function() {
+                pendingContainerSelections.delete(path);
+            });
+    }
+
+    function handleSourceCheckboxChange(cb, isDir, isZip, searchMode) {
+        if (!cb || !cb.value) return;
+        if (rangeSelectionEnabled) {
+            rangeSelectionTap(cb, isDir, isZip, searchMode);
+            return;
+        }
+        let state = cb.dataset.selectionMode || (cb.checked ? 'full' : 'none');
+        if (isDir && state === 'full') {
+            cb.checked = true;
+            cb.indeterminate = true;
+            cb.dataset.selectionMode = 'mixed';
+            cb.setAttribute('aria-checked', 'mixed');
+            cb.disabled = true;
+            return selectFolderAsContainer(cb.value).finally(function() {
+                cb.disabled = false;
+            });
+        }
+        if (state === 'mixed') {
+            excludePath(cb.value);
+        } else if (cb.checked) {
+            includePath(cb.value, isDir);
+            if (searchMode) rememberSearchSelection([{
+                path: cb.value, name: cb.getAttribute('data-name') || '',
+                is_dir: !!isDir, is_zip: !!isZip
+            }]);
+        } else {
+            excludePath(cb.value);
+        }
+        refreshCheckboxStates();
+    }
+
+    function toggleSelect(cb, isDir) {
+        return handleSourceCheckboxChange(cb, isDir, false, false);
     }
 
     // ---- «تحديد الكل»: exactly the rows the browser is showing now --------
@@ -7144,7 +7532,16 @@ HTML_TEMPLATE = """
         let tree = document.getElementById('treeContainer');
         if (!tree) return [];
         return Array.prototype.slice.call(tree.querySelectorAll('.checkbox'))
-            .filter(function(cb) { return cb.value && cb.value.charAt(0) === '/'; });
+            .filter(function(cb) {
+                if (!cb.value || cb.value.charAt(0) !== '/') return false;
+                let parent = cb.parentElement;
+                while (parent && parent !== tree) {
+                    if (parent.classList && parent.classList.contains('children') &&
+                        !parent.classList.contains('open')) return false;
+                    parent = parent.parentElement;
+                }
+                return true;
+            });
     }
 
     function checkboxIsFolder(cb) {
@@ -7155,7 +7552,9 @@ HTML_TEMPLATE = """
     function toggleSelectAllInView() {
         let boxes = visibleSourceCheckboxes();
         if (!boxes.length) return;
-        let allSelected = boxes.every(function(cb) { return isPathSelected(cb.value); });
+        let allSelected = boxes.every(function(cb) {
+            return sourceCheckboxState(cb.value, checkboxIsFolder(cb)) === 'full';
+        });
         boxes.forEach(function(cb) {
             if (allSelected) excludePath(cb.value);
             else includePath(cb.value, checkboxIsFolder(cb));
@@ -7169,12 +7568,17 @@ HTML_TEMPLATE = """
         if (!btn) return;
         let label = document.getElementById('selectAllLabel');
         let boxes = visibleSourceCheckboxes();
-        let allSelected = boxes.length > 0 && boxes.every(function(cb) {
-            return isPathSelected(cb.value);
+        let states = boxes.map(function(cb) {
+            return sourceCheckboxState(cb.value, checkboxIsFolder(cb));
         });
+        let allSelected = states.length > 0 && states.every(function(state) { return state === 'full'; });
+        let someSelected = states.some(function(state) { return state !== 'none'; });
+        btn.checked = allSelected;
+        btn.indeterminate = someSelected && !allSelected;
         btn.disabled = boxes.length === 0;
         // Reuse the outline button's existing "open" look, no new colour.
         btn.classList.toggle('is-open', allSelected);
+        btn.setAttribute('aria-checked', allSelected ? 'true' : (someSelected ? 'mixed' : 'false'));
         btn.setAttribute('aria-pressed', allSelected ? 'true' : 'false');
         if (label) label.textContent = allSelected ? 'إلغاء التحديد' : 'تحديد الكل';
     }
@@ -7182,18 +7586,7 @@ HTML_TEMPLATE = """
     // Search-result checkboxes use this: a committed selection is also saved to
     // the search history so the folder can be reused later without re-searching.
     function toggleSearchResultSelect(cb, isDir, isZip) {
-        if (cb.checked) {
-            includePath(cb.value, isDir);
-            rememberSearchSelection([{
-                path: cb.value,
-                name: cb.getAttribute('data-name') || '',
-                is_dir: isDir,
-                is_zip: !!isZip
-            }]);
-        } else {
-            excludePath(cb.value);
-        }
-        refreshCheckboxStates();
+        return handleSourceCheckboxChange(cb, isDir, isZip, true);
     }
 
     let searchDebounceTimer = null;
@@ -7350,6 +7743,7 @@ HTML_TEMPLATE = """
                 let body = document.createElement('div');
                 appendItemRows(body, results, {searchMode: true});
                 tree.innerHTML = head + body.innerHTML;
+                syncRenderedSourceCheckboxes(tree);
             }
             revealSearchResults();
             // The search that just ran is now the newest history entry.
