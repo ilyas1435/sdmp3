@@ -66,6 +66,7 @@ APP_VERSION_FALLBACK = "3.14"
 
 # Toggled by --no-wakelock (see main() at the bottom).
 WAKELOCK_ENABLED = True
+_WAKELOCK_OWNED = False
 
 
 def _read_app_version():
@@ -180,6 +181,10 @@ DEFAULT_STATE = {
     'syncing': False,
     'sync_started': 0,
     'sync_seconds': 0,
+    'sync_longest_seconds': 0,
+    'io_wait_seconds': 0,
+    'io_wait_operation': '',
+    'power_warning': '',
     'slow': False,
     'slow_seconds': 0,
     'stalled': False,
@@ -460,12 +465,19 @@ def sync_with_heartbeat(phase_after='copying', dest=None):
 
     worker = threading.Thread(target=beat, daemon=True)
     worker.start()
+    started = time.monotonic()
     warning = ''
     try:
         warning = flush_destination(dest) or ''
     finally:
         stop.set()
         worker.join(timeout=2)
+        elapsed = max(time.monotonic() - started, 0)
+        with transfer_lock:
+            transfer_state['sync_longest_seconds'] = max(
+                transfer_state.get('sync_longest_seconds', 0), elapsed)
+        if elapsed >= 5:
+            log_event('flush completed after {:.1f}s: {!r}'.format(elapsed, dest))
         set_state(syncing=False, sync_started=0, phase=phase_after)
     return warning
 
@@ -527,23 +539,42 @@ def cleanup_tts_cache():
 atexit.register(cleanup_tts_cache)
 
 def acquire_wakelock():
+    """Request native Termux sleep protection; never silently ignore a failure."""
+    global _WAKELOCK_OWNED
     if not WAKELOCK_ENABLED:
-        return
+        return ''
+    command = shutil.which('termux-wake-lock')
+    if not command and not os.environ.get('TERMUX_VERSION'):
+        return ''  # Non-Android development/server environment.
     try:
-        subprocess.run(["termux-wake-lock"], timeout=3, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    except Exception:
-        pass
+        result = subprocess.run([command or 'termux-wake-lock'], timeout=8,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+        if result.returncode == 0:
+            _WAKELOCK_OWNED = True
+            return ''
+        reason = 'exit={}: {}'.format(result.returncode, (result.stderr or '').strip()[-300:])
+    except Exception as exc:
+        reason = str(exc)
+    log_event('wake lock request failed: ' + reason)
+    return ('تعذر طلب منع سكون Termux. قد يبطئ Android النسخ عند إطفاء الشاشة. '
+            'فعّل Wake lock في Termux، واجعل استخدام البطارية للتطبيق «غير مقيّد».')
 
 def release_wakelock():
     # acquire_wakelock() is a no-op under --no-wakelock. Calling the unlock here
     # anyway would release a lock another Termux session owns, and would leave
     # the phone free to sleep mid-copy. Never unlock what we did not lock.
-    if not WAKELOCK_ENABLED:
+    global _WAKELOCK_OWNED
+    if not WAKELOCK_ENABLED or not _WAKELOCK_OWNED:
         return
     try:
-        subprocess.run(["termux-wake-unlock"], timeout=3, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    except Exception:
-        pass
+        result = subprocess.run(["termux-wake-unlock"], timeout=3,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if result.returncode:
+            log_event('wake unlock failed: exit={}'.format(result.returncode))
+    except Exception as exc:
+        log_event('wake unlock failed: ' + str(exc))
+    finally:
+        _WAKELOCK_OWNED = False
 
 # ------------- Shizuku (100% optional) -------------
 # Shizuku runs ADB-level shell commands without root. It is used ONLY to read
@@ -1398,6 +1429,21 @@ def zip_file_entries(zf, cancel_check=None, on_progress=None, on_directory=None)
                           on_progress, on_directory)
 
 
+def _timed_file_io(operation, path, call, *args):
+    """Record completed long kernel waits without another card-writing thread."""
+    started = time.monotonic()
+    try:
+        return call(*args)
+    finally:
+        elapsed = max(time.monotonic() - started, 0)
+        if elapsed >= 5:
+            log_event('slow I/O: {} {:.1f}s {!r}'.format(operation, elapsed, path))
+            with transfer_lock:
+                if elapsed >= transfer_state.get('io_wait_seconds', 0):
+                    transfer_state['io_wait_seconds'] = elapsed
+                    transfer_state['io_wait_operation'] = operation
+
+
 def copy_stream_sequential(reader, dst, cancel_check=None, on_bytes=None):
     """Write a readable stream (one ZIP member) to `dst` front-to-back.
 
@@ -1410,20 +1456,21 @@ def copy_stream_sequential(reader, dst, cancel_check=None, on_bytes=None):
     destroy = False
     written = 0
     try:
-        dst_fd = os.open(dst, os.O_WRONLY | os.O_CREAT | os.O_TRUNC
-                         | getattr(os, 'O_NOFOLLOW', 0), 0o644)
+        dst_fd = _timed_file_io('open_destination', dst, os.open, dst,
+                               os.O_WRONLY | os.O_CREAT | os.O_TRUNC
+                               | getattr(os, 'O_NOFOLLOW', 0), 0o644)
         _advise_sequential(dst_fd)
         while True:
             if cancel_check is not None and cancel_check():
                 raise TransferCancelled()
-            chunk = reader.read(COPY_BUFFER_SIZE)
+            chunk = _timed_file_io('archive_read', dst, reader.read, COPY_BUFFER_SIZE)
             if not chunk:
                 break
             view = memoryview(chunk)
             offset = 0
             while offset < len(chunk):
                 try:
-                    count = os.write(dst_fd, view[offset:])
+                    count = _timed_file_io('write', dst, os.write, dst_fd, view[offset:])
                 except OSError as write_exc:
                     # Weak cards return EIO for a moment and then recover;
                     # pause so run_with_retries() gets a real second chance.
@@ -1437,6 +1484,8 @@ def copy_stream_sequential(reader, dst, cancel_check=None, on_bytes=None):
             written += len(chunk)
             if on_bytes is not None:
                 on_bytes(len(chunk))
+        closing_fd, dst_fd = dst_fd, None
+        _timed_file_io('close', dst, os.close, closing_fd)
     except BaseException:
         destroy = True
         raise
@@ -1810,8 +1859,9 @@ def copy_file_sequential(src, dst, cancel_check=None, on_bytes=None):
     dst_fd = None
     use_sendfile = hasattr(os, 'sendfile')
     try:
-        src_fd = os.open(src, os.O_RDONLY)
-        dst_fd = os.open(dst, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o666)
+        src_fd = _timed_file_io('open_source', src, os.open, src, os.O_RDONLY)
+        dst_fd = _timed_file_io('open_destination', dst, os.open, dst,
+                               os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o666)
         _advise_sequential(src_fd)
         _advise_sequential(dst_fd)
         while True:
@@ -1819,7 +1869,8 @@ def copy_file_sequential(src, dst, cancel_check=None, on_bytes=None):
                 raise TransferCancelled()
             if use_sendfile:
                 try:
-                    sent = os.sendfile(dst_fd, src_fd, None, SENDFILE_CHUNK)
+                    sent = _timed_file_io('sendfile', dst, os.sendfile,
+                                          dst_fd, src_fd, None, SENDFILE_CHUNK)
                 except OSError as exc:
                     if exc.errno in SENDFILE_UNSUPPORTED:
                         # The source position may already have advanced by the
@@ -1835,7 +1886,7 @@ def copy_file_sequential(src, dst, cancel_check=None, on_bytes=None):
                     on_bytes(sent)
                 continue
 
-            chunk = os.read(src_fd, COPY_BUFFER_SIZE)
+            chunk = _timed_file_io('read', src, os.read, src_fd, COPY_BUFFER_SIZE)
             if not chunk:
                 break
             view = memoryview(chunk)
@@ -1844,7 +1895,7 @@ def copy_file_sequential(src, dst, cancel_check=None, on_bytes=None):
                 if cancel_check is not None and cancel_check():
                     raise TransferCancelled()
                 try:
-                    count = os.write(dst_fd, view[offset:])
+                    count = _timed_file_io('write', dst, os.write, dst_fd, view[offset:])
                 except OSError as write_exc:
                     # Weak cards sometimes return EIO briefly then recover.
                     # Pause before raising so run_with_retries gives the card
@@ -1859,6 +1910,10 @@ def copy_file_sequential(src, dst, cancel_check=None, on_bytes=None):
             written_total += len(chunk)
             if on_bytes is not None:
                 on_bytes(len(chunk))
+        # close() may report delayed FUSE/card errors. Treat these like write
+        # failures, delete the incomplete destination, and let bounded retry run.
+        closing_fd, dst_fd = dst_fd, None
+        _timed_file_io('close', dst, os.close, closing_fd)
     except BaseException:
         # Never leave a half-written MP3 behind: it would break playback order.
         if dst_fd is not None:
@@ -2238,13 +2293,14 @@ def dest_inside_source(paths, dest):
 
 def copy_thread_task(paths, dest, excludes=None, groups=None, verify=True,
                      verify_content=False, resume=False, segments=None):
-    acquire_wakelock()
+    power_warning = acquire_wakelock()
     verify_content = bool(verify_content)
     verify = bool(verify or verify_content)
     verify_mode = 'content' if verify_content else ('size' if verify else 'off')
     reset_state(status='copying', action='copy', start_time=time.time(),
                 phase='resuming' if resume else 'planning', verify_mode=verify_mode,
-                verify_content=verify_content, flush_warning='')
+                verify_content=verify_content, flush_warning='',
+                power_warning=power_warning if isinstance(power_warning, str) else '')
     copied = 0
     bytes_done = 0
     bytes_since_sync = 0
@@ -4025,16 +4081,17 @@ HTML_TEMPLATE = """
         .selected-browse-toggle:hover, .selected-browse-toggle.open { color:var(--accent-text); }
         .selected-browse-toggle .icon { width:13px; height:13px; transition:transform .15s ease; }
         .selected-browse-toggle.open .icon { transform:rotate(90deg); }
-        .selected-browse-tree { display:flex; flex-direction:column; gap:4px; padding:7px 8px;
-            border-inline-start:2px solid var(--accent-line); border-radius:8px; background:var(--surface-field);
+        .selected-browse-tree { display:flex; flex-direction:column; gap:0; padding:2px 0;
+            padding-inline-start:12px; border-inline-start:1px solid var(--rule); background:transparent;
             color:var(--text-muted); font-size:calc(11.5px * var(--font-scale)); }
         .selected-browse-tree.is-empty { font-style:italic; }
-        .selected-browse-row { min-width:0; display:flex; align-items:center; gap:7px; padding:5px 6px;
-            border:1px solid var(--border); border-radius:8px; background:var(--surface-card); }
+        .selected-browse-row { min-width:0; min-height:32px; display:flex; align-items:center; gap:6px;
+            padding:2px 4px; border:0; border-radius:0; background:transparent; }
         .selected-browse-checkbox { width:16px; height:16px; flex:0 0 16px; margin:0; }
         .selected-browse-icon { width:17px; height:17px; flex:0 0 17px; display:inline-flex; align-items:center; }
         .selected-browse-icon .icon { width:16px; height:16px; }
-        .selected-browse-name { min-width:0; flex:1; color:var(--text); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+        .selected-browse-name { min-width:0; flex:1; padding:4px 0; cursor:pointer;
+            color:var(--text); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
         .selected-browse-message.error { color:var(--danger-ink); }
         .modal-content.modal-saved-operations { height:auto; max-height:min(84vh, 700px); max-height:min(84dvh, 700px); min-height:0; }
         /* Saving is a card, not a second dialog: the name travels with the
@@ -5273,10 +5330,13 @@ HTML_TEMPLATE = """
     let selectedBrowseCache = new Map();
     let selectedBrowseLoading = new Set();
     let selectedBrowseErrors = new Map();
+    let selectedBrowseCheckboxSerial = 0;
     let selectionSizeTimer = null;   // debounce for the action bar's size
     let selectionSizeSig = '';       // selection the cached sizes belong to
     let currentDestFreeBytes = 0; 
     let statusTimeout = null;
+    let statusFetchController = null;
+    let statusRequestSequence = 0;
     let currentSourceRoot = localStorage.getItem('joc_source_root') || '/sdcard';
     let currentSort = localStorage.getItem('sdmp3_source_sort') || 'name';
     let pickerMode = 'dest'; 
@@ -5449,12 +5509,13 @@ HTML_TEMPLATE = """
     }
 
     function excludePath(path) {
-        if (selectedPaths.has(path)) {
-            selectedPaths.delete(path);
-            for (let excl of Array.from(excludedPaths)) {
-                if (excl === path || excl.startsWith(path + '/')) excludedPaths.delete(excl);
-            }
-            return;
+        // Old presets can contain both a parent root and an explicit child.
+        // Removing only that child root would reselect it through its parent.
+        for (let root of Array.from(selectedPaths.keys())) {
+            if (root === path || root.startsWith(path + '/')) selectedPaths.delete(root);
+        }
+        for (let excl of Array.from(excludedPaths)) {
+            if (excl === path || excl.startsWith(path + '/')) excludedPaths.delete(excl);
         }
         let covered = false;
         for (let root of selectedPaths.keys()) {
@@ -5462,9 +5523,6 @@ HTML_TEMPLATE = """
         }
         if (covered) {
             excludedPaths.add(path);
-            for (let excl of Array.from(excludedPaths)) {
-                if (excl !== path && excl.startsWith(path + '/')) excludedPaths.delete(excl);
-            }
         }
     }
 
@@ -7944,6 +8002,7 @@ HTML_TEMPLATE = """
     }
 
     function checkboxIsFolder(cb) {
+        if (cb.dataset && cb.dataset.isDir !== undefined) return cb.dataset.isDir === '1';
         let row = cb.closest ? cb.closest('.item-row') : null;
         return !!(row && row.querySelector('.toggle-btn'));
     }
@@ -9358,6 +9417,22 @@ HTML_TEMPLATE = """
             });
     }
 
+    async function toggleSelectedBrowseCheckbox(checkbox, isDir) {
+        // This is an include/exclude control, not a source-range or bulk-move
+        // checkbox. Source range mode must never override an uncheck here.
+        checkbox.disabled = true;
+        try {
+            if (checkbox.checked) {
+                await includeSourcePath(checkbox.value, isDir, false);
+            } else {
+                excludePath(checkbox.value);
+            }
+        } finally {
+            checkbox.disabled = false;
+            refreshCheckboxStates();
+        }
+    }
+
     function renderSelectedBrowseBranch(path, depth) {
         let branch = document.createElement('div');
         branch.className = 'selected-browse-tree';
@@ -9393,16 +9468,17 @@ HTML_TEMPLATE = """
         items.forEach(function(item) {
             let row = document.createElement('div');
             row.className = 'selected-browse-row';
-            row.style.marginInlineStart = Math.min(depth, 8) * 10 + 'px';
 
             let checkbox = document.createElement('input');
             checkbox.type = 'checkbox';
             checkbox.className = 'checkbox selected-browse-checkbox';
+            checkbox.id = 'selected-browse-check-' + (++selectedBrowseCheckboxSerial);
+            checkbox.dataset.isDir = item.is_dir ? '1' : '0';
             checkbox.value = item.path;
-            checkbox.checked = isPathSelected(item.path);
+            syncSourceCheckbox(checkbox, !!item.is_dir);
             checkbox.setAttribute('aria-label',
                 (checkbox.checked ? 'استثناء ' : 'إرجاع ') + item.name);
-            checkbox.onchange = function() { toggleSelect(checkbox, !!item.is_dir); };
+            checkbox.onchange = function() { toggleSelectedBrowseCheckbox(checkbox, !!item.is_dir); };
             row.appendChild(checkbox);
 
             // Same placement as every other folder row: the bare chevron sits to
@@ -9425,8 +9501,9 @@ HTML_TEMPLATE = """
             icon.innerHTML = item.is_dir ? iconDir : fileIcon(item.name);
             row.appendChild(icon);
 
-            let name = document.createElement('span');
+            let name = document.createElement('label');
             name.className = 'selected-browse-name';
+            name.htmlFor = checkbox.id;
             name.textContent = item.name;
             name.title = item.path;
             row.appendChild(name);
@@ -10824,6 +10901,10 @@ HTML_TEMPLATE = """
             'الملف: ' + (data.file || '—'),
             'الخطأ: ' + (data.log || '—'),
             'تحذير تثبيت البيانات: ' + (data.flush_warning || '—'),
+            'تحذير منع السكون: ' + (data.power_warning || '—'),
+            'أطول تثبيت بيانات: ' + humanDuration(data.sync_longest_seconds || 0),
+            'أطول انتظار قراءة/كتابة: ' + humanDuration(data.io_wait_seconds || 0)
+                + (data.io_wait_operation ? ' [' + data.io_wait_operation + ']' : ''),
             'العناصر الفاشلة:'
         ];
         if (data.errors && data.errors.length) {
@@ -11201,7 +11282,7 @@ HTML_TEMPLATE = """
             || !!(data.errors && data.errors.length)
             || !!(data.verify_failed && data.verify_failed.length)
             || !!data.spoof_error;
-        let hasWarnings = !!data.verify_cancelled || !!data.flush_warning
+        let hasWarnings = !!data.verify_cancelled || !!data.flush_warning || !!data.power_warning
             || !!(data.skipped && data.skipped.length) || !!data.spoof_cancelled;
         let headline = hasFailures ? 'اكتملت العملية مع إخفاقات'
             : hasWarnings ? 'اكتملت العملية مع ملاحظات' : baseHeadline;
@@ -11309,11 +11390,20 @@ HTML_TEMPLATE = """
 
     function checkTransferStatus() {
         if (statusTimeout) clearTimeout(statusTimeout);
+        // A suspended browser can keep a stale fetch unresolved for minutes.
+        // Abort old polls; never stop/restart the independent server-side copy.
+        if (statusFetchController) statusFetchController.abort();
+        const requestSequence = ++statusRequestSequence;
+        const controller = new AbortController();
+        statusFetchController = controller;
+        const requestTimeout = setTimeout(function() { controller.abort(); }, 12000);
 
         let pollDelay = 1000;
-        fetch('/transfer/status?_t=' + new Date().getTime(), { cache: 'no-store' })
+        return fetch('/transfer/status?_t=' + new Date().getTime(),
+                     {cache:'no-store', signal:controller.signal})
         .then(r=>r.json())
         .then(data => {
+            if (requestSequence !== statusRequestSequence) return;
             if(data.status !== 'idle' && !progressModalVisible && !progressMinimized) {
                 showProgressModal();
             }
@@ -11404,8 +11494,8 @@ HTML_TEMPLATE = """
                     currentEl.innerText = (data.action === 'delete')
                         ? 'توقف الحذف — لم يُحذف أي عنصر منذ ' + data.stall_seconds + ' ثانية. ' +
                           'إن كان الكارت يعمل فانتظر قليلاً. إذا استمر التوقف: أعد تشغيل التطبيق: sdmp3 restart'
-                        : 'توقف النقل — لم يتم نقل أي بيانات منذ ' + data.stall_seconds + ' ثانية. ' +
-                          'إن كان الكارت يعمل فانتظر قليلاً. إذا استمر التوقف: أخرج الكارت وأدخله ثم أعد المحاولة';
+                        : 'بانتظار استجابة القراءة/الكتابة منذ ' + data.stall_seconds + ' ثانية. ' +
+                          'لا تُخرج الكارت أثناء العملية. عند الحاجة اطلب الإلغاء وانتظر توقفها قبل إعادة المحاولة.';
                     currentEl.style.color = 'var(--danger-ink)';
                 } else if (data.slow && data.action !== 'tts') {
                     currentEl.innerText = (data.action === 'delete')
@@ -11466,8 +11556,9 @@ HTML_TEMPLATE = """
                 // "pull it out" instruction while files are still being written.
                 let warnEl = document.getElementById('cardWarningBox');
                 if (warnEl) {
-                    if (data.card_warning) {
-                        warnEl.innerText = data.card_warning;
+                    let warnings = [data.card_warning, data.power_warning].filter(Boolean);
+                    if (warnings.length) {
+                        warnEl.innerText = warnings.join(' • ');
                         warnEl.style.display = 'block';
                     } else {
                         warnEl.style.display = 'none';
@@ -11595,11 +11686,22 @@ HTML_TEMPLATE = """
             // it does, and verification wants a slightly smoother bar.
             pollDelay = (data.status === 'idle') ? 2500 : (data.phase === 'verifying' ? 700 : 1000);
         })
-        .catch(err => console.log('Network sync delayed...'))
+        .catch(function(err) {
+            if (requestSequence === statusRequestSequence && err.name !== 'AbortError') {
+                console.log('Network sync delayed...');
+            }
+        })
         .finally(() => {
+            clearTimeout(requestTimeout);
+            if (requestSequence !== statusRequestSequence) return;
+            statusFetchController = null;
             statusTimeout = setTimeout(checkTransferStatus, pollDelay);
         });
     }
+
+    document.addEventListener('visibilitychange', function() {
+        if (document.visibilityState === 'visible') checkTransferStatus();
+    });
     
     // Esc closes the modal on top, never the progress dialog: that one owns a
     // running copy and must be closed with its own button after the run ends.

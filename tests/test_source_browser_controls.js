@@ -417,6 +417,59 @@ async function main() {
         assert.equal(rootDrop.applied, true, JSON.stringify(rootDrop));
         assert.equal(rootDrop.innerAtRoot, true, JSON.stringify(rootDrop));
         assert.equal(rootDrop.openChevron, true, JSON.stringify(rootDrop));
+        await evaluate(`(() => {
+            selectedPaths.clear(); excludedPaths.clear(); queueTree = [];
+            selectedPaths.set(${JSON.stringify(data.container)}, true);
+            selectedBrowseCache.set(${JSON.stringify(data.container)}, [
+                {path:${JSON.stringify(data.childFolder)}, name:'Audio', is_dir:true},
+                {path:${JSON.stringify(data.childFile)}, name:'track.mp3', is_dir:false}
+            ]);
+            selectedBrowseExpanded.add(${JSON.stringify(data.container)});
+            rangeSelectionEnabled = true; rangeAnchorPath = 'unchanged-source-anchor';
+            bulkRangeEnabled = true;
+            renderSelectedRows();
+            document.querySelector('.selected-browse-row input[value=' +
+                CSS.escape(${JSON.stringify(data.childFile)}) + ']').click();
+        })()`);
+        await waitFor(`excludedPaths.has(${JSON.stringify(data.childFile)})`);
+        const childUnchecked = await evaluate(`(() => {
+            const box = Array.from(document.querySelectorAll('.selected-browse-checkbox'))
+                .find(box => box.value === ${JSON.stringify(data.childFile)});
+            const row = box.closest('.selected-browse-row');
+            return {checked:box.checked, excluded:!isPathSelected(box.value),
+                parent:selectedPaths.has(${JSON.stringify(data.container)}),
+                sourceAnchor:rangeAnchorPath, background:getComputedStyle(row).backgroundColor,
+                border:getComputedStyle(row).borderTopWidth};
+        })()`);
+        assert.equal(childUnchecked.checked, false, JSON.stringify(childUnchecked));
+        assert.equal(childUnchecked.excluded, true, JSON.stringify(childUnchecked));
+        assert.equal(childUnchecked.parent, true, JSON.stringify(childUnchecked));
+        assert.equal(childUnchecked.sourceAnchor, 'unchanged-source-anchor', JSON.stringify(childUnchecked));
+        assert.equal(childUnchecked.background, 'rgba(0, 0, 0, 0)', JSON.stringify(childUnchecked));
+        assert.equal(childUnchecked.border, '0px', JSON.stringify(childUnchecked));
+        await evaluate(`(() => {
+            const box = Array.from(document.querySelectorAll('.selected-browse-checkbox'))
+                .find(box => box.value === ${JSON.stringify(data.childFile)});
+            box.closest('.selected-browse-row').querySelector('label').click();
+        })()`);
+        await waitFor(`isPathSelected(${JSON.stringify(data.childFile)})`);
+        const legacyChild = await evaluate(`(() => {
+            selectedPaths.set(${JSON.stringify(data.childFile)}, false);
+            renderSelectedRows();
+            const box = Array.from(document.querySelectorAll('.selected-browse-checkbox'))
+                .find(box => box.value === ${JSON.stringify(data.childFile)});
+            box.click();
+            return {explicit:selectedPaths.has(box.value), selected:isPathSelected(box.value)};
+        })()`);
+        assert.equal(legacyChild.explicit, false, JSON.stringify(legacyChild));
+        assert.equal(legacyChild.selected, false, JSON.stringify(legacyChild));
+        await evaluate(`(() => {
+            const box = Array.from(document.querySelectorAll('.selected-browse-checkbox'))
+                .find(box => box.value === ${JSON.stringify(data.childFolder)});
+            box.click();
+        })()`);
+        await waitFor(`excludedPaths.has(${JSON.stringify(data.childFolder)})`);
+        assert.equal(await evaluate(`isPathSelected(${JSON.stringify(data.deepFolder)})`), false);
         const backgroundUi = await evaluate(`(async () => {
             openSettings();
             showSettingsTab('index');
@@ -466,6 +519,37 @@ async function main() {
         assert.equal(audioRequest.background_audio, true, JSON.stringify(audioRequest));
         assert.equal(audioRequest.background_volume, 0.07, JSON.stringify(audioRequest));
         await evaluate('window.fetch = window._backgroundFetch');
+        const resumedPoll = await evaluate(`(async () => {
+            clearTimeout(statusTimeout);
+            const original = window.fetch;
+            let calls = 0, staleSignal, resolveStale;
+            window.fetch = function(url, options) {
+                if (String(url).startsWith('/transfer/status')) {
+                    calls++;
+                    if (calls === 1) {
+                        staleSignal = options.signal;
+                        return new Promise(resolve => { resolveStale = resolve; });
+                    }
+                    return Promise.resolve(new Response(JSON.stringify({status:'idle'})));
+                }
+                return original.apply(this, arguments);
+            };
+            try {
+                const first = checkTransferStatus();
+                document.dispatchEvent(new Event('visibilitychange'));
+                await new Promise(resolve => setTimeout(resolve, 50));
+                resolveStale(new Response(JSON.stringify({status:'done', action:'copy', copied:9999})));
+                await first;
+                return {calls, aborted:staleSignal.aborted,
+                    staleApplied:!!(terminalTransferData && terminalTransferData.copied === 9999)};
+            } finally {
+                window.fetch = original;
+                clearTimeout(statusTimeout);
+            }
+        })()`);
+        assert.equal(resumedPoll.calls, 2, JSON.stringify(resumedPoll));
+        assert.equal(resumedPoll.aborted, true, JSON.stringify(resumedPoll));
+        assert.equal(resumedPoll.staleApplied, false, JSON.stringify(resumedPoll));
         assert.deepEqual(exceptions, [], JSON.stringify(exceptions));
         console.log('Source browser: parent labels, tri-state folders, touch ranges, one-level autocomplete and root drop passed.');
     } finally {
