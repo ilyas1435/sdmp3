@@ -186,6 +186,60 @@ class AudioBackgroundTests(unittest.TestCase):
         self.assertGreater(amplitude(result, 1000, 0.4, 0.6), 0.003)
         self.assertEqual(list(self.cache.glob('chunk_*.mp3')), [])
 
+    def test_destination_tts_file_receives_random_timestamp_spoof(self):
+        destination = self.root / 'card'
+        destination.mkdir()
+        project.reset_state(status='copying', action='tts')
+        with mock.patch.object(project, 'EDGE_TTS_AVAILABLE', True), \
+                mock.patch.object(project, 'WAKELOCK_ENABLED', False), \
+                mock.patch.object(project, 'synthesize_chunk_with_retry',
+                                  side_effect=lambda text, voice, rate, path:
+                                  shutil.copyfile(self.voice, path)), \
+                mock.patch.object(project, 'random_spoof_timestamp', return_value=1700000000), \
+                mock.patch.object(project, 'apply_spoof_time', return_value=True) as apply_time:
+            project.tts_thread_task('فهرس', 'ar-AE-HamdanNeural', '+0%',
+                                    'JOC_Index.mp3', 3000, False, str(destination))
+        saved_file = destination / 'JOC_Index.mp3'
+        apply_time.assert_called_once_with(str(saved_file), 1700000000)
+        state = project.get_state_snapshot()
+        self.assertEqual(state['status'], 'done', state)
+        self.assertEqual(state['spoof_total'], 1)
+        self.assertEqual(state['spoof_done'], 1)
+        self.assertEqual(state['spoof_error'], '')
+
+    def test_timestamp_spoof_failure_is_reported_without_losing_audio(self):
+        destination = self.root / 'card'
+        destination.mkdir()
+        project.reset_state(status='copying', action='tts')
+        with mock.patch.object(project, 'EDGE_TTS_AVAILABLE', True), \
+                mock.patch.object(project, 'WAKELOCK_ENABLED', False), \
+                mock.patch.object(project, 'synthesize_chunk_with_retry',
+                                  side_effect=lambda text, voice, rate, path:
+                                  shutil.copyfile(self.voice, path)), \
+                mock.patch.object(project, 'apply_spoof_time', return_value=False):
+            project.tts_thread_task('فهرس', 'ar-AE-HamdanNeural', '+0%',
+                                    'JOC_Index.mp3', 3000, False, str(destination))
+        state = project.get_state_snapshot()
+        self.assertEqual(state['status'], 'done', state)
+        self.assertTrue((destination / 'JOC_Index.mp3').is_file())
+        self.assertEqual(state['spoof_done'], 0)
+        self.assertIn('تعذر تمويه', state['spoof_error'])
+
+    def test_downloaded_tts_does_not_change_its_timestamp(self):
+        project.reset_state(status='copying', action='tts')
+        with mock.patch.object(project, 'EDGE_TTS_AVAILABLE', True), \
+                mock.patch.object(project, 'WAKELOCK_ENABLED', False), \
+                mock.patch.object(project, 'synthesize_chunk_with_retry',
+                                  side_effect=lambda text, voice, rate, path:
+                                  shutil.copyfile(self.voice, path)), \
+                mock.patch.object(project, 'apply_spoof_time') as apply_time:
+            project.tts_thread_task('فهرس', 'ar-AE-HamdanNeural', '+0%',
+                                    'JOC_Index.mp3', 3000)
+        apply_time.assert_not_called()
+        state = project.get_state_snapshot()
+        self.assertEqual(state['spoof_total'], 0)
+        self.assertEqual(state['tts_saved_path'], '')
+
     def test_background_settings_are_saved_and_invalid_gain_is_reported(self):
         with mock.patch.object(sdmp3_state, 'STATE_DIR', str(self.root)):
             response = self.client.post('/api/index_settings', json={

@@ -10902,6 +10902,7 @@ HTML_TEMPLATE = """
             'الخطأ: ' + (data.log || '—'),
             'تحذير تثبيت البيانات: ' + (data.flush_warning || '—'),
             'تحذير منع السكون: ' + (data.power_warning || '—'),
+            'خطأ تمويه التاريخ: ' + (data.spoof_error || '—'),
             'أطول تثبيت بيانات: ' + humanDuration(data.sync_longest_seconds || 0),
             'أطول انتظار قراءة/كتابة: ' + humanDuration(data.io_wait_seconds || 0)
                 + (data.io_wait_operation ? ' [' + data.io_wait_operation + ']' : ''),
@@ -11339,8 +11340,11 @@ HTML_TEMPLATE = """
         }
 
         if (data.spoof_total) {
+            let spoofFailed = !!data.spoof_error;
             rows.push(reportRow('ico-spark', 'تمويه التواريخ',
-                (data.spoof_done || 0) + '/' + data.spoof_total, 'ok'));
+                spoofFailed ? 'تعذر — راجع التفاصيل'
+                    : (data.spoof_done || 0) + '/' + data.spoof_total,
+                spoofFailed ? 'bad' : 'ok'));
         } else if (data.spoof_cancelled) {
             rows.push(reportRow('ico-spark', 'تمويه التواريخ', 'تم الإيقاف', 'warn'));
         } else if (data.spoof_error) {
@@ -13359,10 +13363,30 @@ def tts_thread_task(index_text, voice, rate, out_name, chunk_size, obfuscate=Fal
             chunk_files, final_path, bitrate="64k", obfuscate=bool(obfuscate),
             custom_audio_path=custom_path if obfuscate == 'file' else None,
             background_audio_path=background_path, background_volume=background_volume)
+        spoof_total = 0
+        spoof_done = 0
+        spoof_error = ''
+        if dest_dir:
+            # The index written directly on the card is a destination file just
+            # like copied audio, so apply the same random date spoof.
+            set_state(phase='spoofing', progress=99,
+                      file='جاري تمويه تاريخ ملف الفهرس الصوتي...')
+            spoof_total = 1
+            try:
+                if apply_spoof_time(final_path, random_spoof_timestamp()):
+                    spoof_done = 1
+                else:
+                    spoof_error = 'تعذر تمويه تاريخ ملف الفهرس المحفوظ في الوجهة.'
+            except Exception as exc:
+                spoof_error = 'تعذر تمويه تاريخ ملف الفهرس: {}'.format(exc)
+            if spoof_error:
+                log_event('TTS destination timestamp spoof failed: {}'.format(spoof_error))
         set_state(progress=100, copied=total)
         finish_transfer('done', 'تم إنشاء MP3 الصوتي بنجاح.',
                         extra={'progress': 100, 'tts_name': out_name,
-                               'tts_saved_path': final_path if dest_dir else ''})
+                               'tts_saved_path': final_path if dest_dir else '',
+                               'spoof_total': spoof_total, 'spoof_done': spoof_done,
+                               'spoof_error': spoof_error})
     except TransferCancelled:
         finish_transfer('cancelled', 'تم إلغاء تحويل الفهرس إلى MP3.')
     except Exception as e:
