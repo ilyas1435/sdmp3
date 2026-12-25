@@ -16,10 +16,12 @@ import json
 import math
 import os
 import re
+import shutil
 import tempfile
 import threading
 import time
 import uuid
+import zipfile
 from concurrent.futures import ThreadPoolExecutor
 
 TOOLS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'tools')
@@ -332,22 +334,233 @@ def _require_module_functions(module):
         raise ToolError('الأداة يجب أن توفر analyze() و run()')
 
 
+def _is_zip_target(path):
+    return os.path.isfile(path) and str(path).lower().endswith('.zip')
+
+
+def _natural_key(value):
+    return [int(part) if part.isdecimal() else part.casefold()
+            for part in re.split(r'([0-9]+)', str(value or ''))]
+
+
+def _zip_member_parts(name):
+    raw = str(name or '').replace('\\', '/')
+    parts = []
+    for part in raw.split('/'):
+        if part in ('', '.'):
+            continue
+        if part == '..':
+            raise ToolError('مسار غير آمن داخل الأرشيف: {}'.format(name))
+        if len(part) == 2 and part[1] == ':' and part[0].isalpha():
+            raise ToolError('مسار غير صالح داخل الأرشيف: {}'.format(name))
+        parts.append(part)
+    return parts
+
+
+def _extract_zip(archive_path, destination):
+    """Extract a ZIP safely into destination, rejecting traversal/encryption."""
+    if not zipfile.is_zipfile(archive_path):
+        raise ToolError('ملف ZIP غير صالح')
+    dest_abs = os.path.abspath(destination)
+    try:
+        with zipfile.ZipFile(archive_path, 'r') as zf:
+            for info in zf.infolist():
+                if info.flag_bits & 0x1:
+                    raise ToolError('الأرشيف مشفر ولا يمكن معالجته')
+                parts = _zip_member_parts(info.filename)
+                if not parts:
+                    continue
+                target = os.path.normpath(os.path.join(dest_abs, *parts))
+                if os.path.commonpath([dest_abs, target]) != dest_abs:
+                    raise ToolError('مسار غير آمن داخل الأرشيف: {}'.format(info.filename))
+                if info.is_dir():
+                    os.makedirs(target, exist_ok=True)
+                    continue
+                parent = os.path.dirname(target)
+                if parent:
+                    os.makedirs(parent, exist_ok=True)
+                with zf.open(info, 'r') as src, open(target, 'wb') as dst:
+                    shutil.copyfileobj(src, dst, 1024 * 1024)
+    except ToolError:
+        raise
+    except zipfile.BadZipFile:
+        raise ToolError('ملف ZIP تالف أو غير صالح')
+    except OSError as exc:
+        raise ToolError('تعذر استخراج الأرشيف: {}'.format(exc))
+
+
+def _zip_directory(folder, out_path):
+    """Write folder contents as a ZIP in deterministic natural order."""
+    folder_abs = os.path.abspath(folder)
+    with zipfile.ZipFile(out_path, 'w', compression=zipfile.ZIP_DEFLATED,
+                         allowZip64=True) as zf:
+        for dirpath, dirnames, filenames in os.walk(folder_abs):
+            dirnames[:] = sorted(dirnames, key=_natural_key)
+            filenames = sorted(filenames, key=_natural_key)
+            rel_dir = os.path.relpath(dirpath, folder_abs)
+            if rel_dir != '.' and not dirnames and not filenames:
+                zf.writestr(rel_dir.replace(os.sep, '/') + '/', '')
+            for name in filenames:
+                full = os.path.join(dirpath, name)
+                arcname = os.path.relpath(full, folder_abs).replace(os.sep, '/')
+                zf.write(full, arcname)
+
+
+def _retarget_archive_summary(result, old_output, new_output, archive, separate):
+    result['archive'] = archive
+    if separate:
+        result['output_archive'] = new_output
+    summary = result.get('summary')
+    if not isinstance(summary, dict):
+        return
+    rows = summary.get('rows')
+    if not isinstance(rows, list):
+        rows = []
+        summary['rows'] = rows
+    replaced = False
+    if old_output:
+        old_abs = os.path.abspath(old_output)
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            value = row.get('value')
+            if isinstance(value, str) and value and os.path.abspath(value) == old_abs:
+                row['value'] = new_output
+                replaced = True
+    if separate and not replaced:
+        rows.append({'label': 'الأرشيف', 'value': new_output})
+
+
+def _inside_path(parent, path):
+    try:
+        parent_abs = os.path.abspath(parent)
+        path_abs = os.path.abspath(path)
+        return os.path.commonpath([parent_abs, path_abs]) == parent_abs
+    except (ValueError, OSError):
+        return False
+
+
+def _scrub_temp_references(result, temp_dir, archive):
+    """Never leak a temporary extraction path to the UI/result snapshot."""
+    result['root'] = archive
+    result['archive'] = archive
+    out_dir = result.get('output_dir')
+    if isinstance(out_dir, str) and out_dir and _inside_path(temp_dir, out_dir):
+        result['output_dir'] = ''
+    summary = result.get('summary')
+    if not isinstance(summary, dict):
+        return
+    rows = summary.get('rows')
+    if not isinstance(rows, list):
+        summary['rows'] = []
+        return
+    cleaned = []
+    for row in rows:
+        if isinstance(row, dict) and isinstance(row.get('value'), str) and row['value']:
+            if _inside_path(temp_dir, row['value']):
+                continue
+        cleaned.append(row)
+    summary['rows'] = cleaned
+
+
+def _run_archive_job(module, archive, options, progress, target_name=None):
+    """Run a plugin on a temporary folder extracted from a ZIP, then repack."""
+    archive = os.path.abspath(archive)
+    temp_dir = tempfile.mkdtemp(prefix='sdmp3_tool_zip_')
+    work_root = os.path.join(temp_dir, target_name or 'root')
+    try:
+        os.makedirs(work_root, exist_ok=True)
+        progress.update(message='جاري فك ضغط الأرشيف…')
+        _extract_zip(archive, work_root)
+        if progress.cancelled():
+            return {'cancelled': True, 'archive': archive, 'root': archive,
+                    'summary': {'title': 'تم إلغاء التشغيل', 'rows': []}}
+        progress.update(message='جاري التشغيل…')
+        result = module.run(work_root, options, progress)
+        if not isinstance(result, dict):
+            result = {'result': result}
+        if progress.cancelled() or result.get('cancelled'):
+            result['cancelled'] = True
+            _scrub_temp_references(result, temp_dir, archive)
+            return result
+        progress.update(message='جاري إعادة ضغط الأرشيف…')
+        out_dir = result.get('output_dir')
+        separate = False
+        if isinstance(out_dir, str) and out_dir and os.path.isdir(out_dir):
+            out_abs = os.path.abspath(out_dir)
+            if (out_abs != os.path.abspath(work_root) and
+                    os.path.commonpath([os.path.abspath(temp_dir), out_abs]) ==
+                    os.path.abspath(temp_dir)):
+                separate = True
+        if separate:
+            base = os.path.basename(out_abs.rstrip(os.sep)) or 'output'
+            final_archive = os.path.join(os.path.dirname(archive), base + '.zip')
+            tmp_zip = final_archive + '.' + uuid.uuid4().hex[:8] + '.tmp'
+            try:
+                _zip_directory(out_abs, tmp_zip)
+                os.replace(tmp_zip, final_archive)
+            finally:
+                try:
+                    os.unlink(tmp_zip)
+                except OSError:
+                    pass
+            result['output_dir'] = final_archive
+            result['root'] = archive
+            _retarget_archive_summary(result, out_abs, final_archive, archive, True)
+        else:
+            archive_dir = os.path.dirname(archive) or '.'
+            fd, tmp_zip = tempfile.mkstemp(
+                prefix='.' + os.path.basename(archive) + '.',
+                suffix='.tmp', dir=archive_dir)
+            os.close(fd)
+            try:
+                _zip_directory(work_root, tmp_zip)
+                os.replace(tmp_zip, archive)
+            finally:
+                try:
+                    os.unlink(tmp_zip)
+                except OSError:
+                    pass
+            result['output_dir'] = archive
+            result['root'] = archive
+            _retarget_archive_summary(result, None, archive, archive, False)
+        result['root'] = archive
+        result['archive'] = archive
+        progress.update(message='اكتملت إعادة ضغط الأرشيف')
+        return result
+    finally:
+        shutil.rmtree(temp_dir, ignore_errors=True)
+
+
 def analyze_tool(tool_id, root, tools_dir=None):
-    """Run a plugin's synchronous pre-flight analysis on a folder."""
+    """Run a plugin's synchronous pre-flight analysis on a folder or ZIP."""
     schema, _raw, _json_path, py_path = _read_bundle(tool_id, tools_dir)
     target = _validate_root(root)
     module = _load_module(tool_id, py_path)
     _require_module_functions(module)
+    temp_dir = ''
     try:
-        result = module.analyze(target)
-    except ToolError:
-        raise
-    except Exception as exc:
-        raise ToolError(str(exc) or 'فشل تحليل المجلد')
-    if not isinstance(result, dict):
-        raise ToolError('نتيجة التحليل غير صالحة')
-    result.setdefault('tool_id', schema['id'])
-    return result
+        analysis_target = target
+        if _is_zip_target(target):
+            temp_dir = tempfile.mkdtemp(prefix='sdmp3_tool_analyze_')
+            _extract_zip(target, temp_dir)
+            analysis_target = temp_dir
+        try:
+            result = module.analyze(analysis_target)
+        except ToolError:
+            raise
+        except Exception as exc:
+            raise ToolError(str(exc) or 'فشل تحليل المجلد')
+        if not isinstance(result, dict):
+            raise ToolError('نتيجة التحليل غير صالحة')
+        if temp_dir:
+            result['root'] = target
+            result['archive'] = target
+        result.setdefault('tool_id', schema['id'])
+        return result
+    finally:
+        if temp_dir:
+            shutil.rmtree(temp_dir, ignore_errors=True)
 
 
 # ---- shared job runner + global progress ---------------------------------
@@ -525,6 +738,7 @@ def start_tool_job(tool_id, root, options=None, tools_dir=None):
     """Validate and queue a plugin run; returns the initial progress snapshot."""
     schema, _raw, _json_path, py_path = _read_bundle(tool_id, tools_dir)
     target = _validate_root(root)
+    archive_target = _is_zip_target(target)
     coerced = coerce_options(schema, options, strict=True)
     module = _load_module(tool_id, py_path)
     _require_module_functions(module)
@@ -546,7 +760,7 @@ def start_tool_job(tool_id, root, options=None, tools_dir=None):
             'partial': 0.0,
             'percent': 0,
             'current': '',
-            'message': 'جاري بدء التشغيل…',
+            'message': 'جاري التشغيل…',
             'root': target,
             'options': copy.deepcopy(coerced),
             'result': None,
@@ -568,7 +782,12 @@ def start_tool_job(tool_id, root, options=None, tools_dir=None):
     def _job():
         progress = ToolProgress(job_id, cancel_event)
         try:
-            result = module.run(target, coerced, progress)
+            if archive_target:
+                archive_name = os.path.splitext(os.path.basename(target))[0] or 'archive'
+                result = _run_archive_job(module, target, coerced, progress,
+                                          target_name=archive_name)
+            else:
+                result = module.run(target, coerced, progress)
             with _STATE_LOCK:
                 if _STATE.get('job_id') == job_id:
                     _STATE['result'] = result if isinstance(result, dict) else {'result': result}
@@ -648,7 +867,10 @@ def _self_test():
     assert schema['name'] == 'ضاغط ملفات MP3 الجماعي'
     assert schema['icon'] == '🎵'
     assert schema['category'] == 'صوتيات'
-    assert schema['presets']['bitrate'] in (16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128)
+    assert schema['presets']['bitrate'] == 0
+    assert schema['presets']['sample_rate'] == 0
+    assert schema['presets']['channels'] == 0
+    assert schema['presets']['quality'] == -1
     coerced = coerce_options(schema, {'bitrate': 32, 'speed': 1.5, 'channels': 1})
     assert coerced['bitrate'] == 32 and coerced['speed'] == 1.5 and coerced['channels'] == 1
     try:
@@ -667,6 +889,8 @@ def _self_test():
             saved = json.load(fh)
         assert saved['presets']['bitrate'] == 48
         assert saved['presets']['speed'] == 1.25
+        assert saved['presets']['sample_rate'] == 0
+        assert saved['presets']['quality'] == -1
         assert saved['name'] == 'ضاغط ملفات MP3 الجماعي'
 
         job_path = os.path.join(tools_copy, 'dummy_runner.py')

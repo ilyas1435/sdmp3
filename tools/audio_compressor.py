@@ -201,19 +201,62 @@ def analyze(root):
     }
 
 
+def _nearest_mp3_bitrate(bitrate, sample_rate):
+    """LAME only accepts standard CBR steps; VBR/odd source averages round to one."""
+    if sample_rate and sample_rate < 16000:
+        valid = (8, 16, 24, 32, 40, 48, 56, 64)
+    elif sample_rate and sample_rate < 32000:
+        valid = (8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160)
+    else:
+        valid = (32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320)
+    target = int(bitrate)
+    if target <= 0:
+        return 0
+    return min(valid, key=lambda value: (abs(value - target), value))
+
+
+def _resolve_settings(settings, probe):
+    """Resolve 'original' (0 / -1) choices from the probed source file."""
+    bitrate = int(settings.get('bitrate') or 0)
+    sample_rate = int(settings.get('sample_rate') or 0)
+    channels = int(settings.get('channels') or 0)
+    quality = int(settings.get('quality', 4))
+    if quality < 0:
+        quality = 4
+    if sample_rate <= 0:
+        sample_rate = int(probe.get('sample_rate') or 0)
+    if bitrate <= 0:
+        original = int(round((probe.get('bitrate') or 0) / 1000.0))
+        bitrate = original if original > 0 else 0
+    if bitrate > 0:
+        bitrate = _nearest_mp3_bitrate(bitrate, sample_rate)
+    if channels <= 0:
+        channels = int(probe.get('channels') or 0)
+    return {
+        'bitrate': bitrate,
+        'sample_rate': sample_rate,
+        'channels': channels,
+        'quality': quality,
+        'speed': float(settings.get('speed', 1.0) or 1.0),
+    }
+
+
 def _build_command(src, tmp_path, settings):
     cmd = [
         FFMPEG, '-hide_banner', '-loglevel', 'error', '-nostdin', '-y',
         '-progress', 'pipe:1', '-nostats',
         '-i', src, '-vn', '-map_metadata', '0',
         '-c:a', 'libmp3lame',
-        '-b:a', '{}k'.format(settings['bitrate']),
-        '-ar', str(settings['sample_rate']),
-        '-ac', str(settings['channels']),
-        '-compression_level', str(settings['quality']),
     ]
-    if abs(settings['speed'] - 1.0) > 1e-9:
-        cmd.extend(['-filter:a', 'atempo={:.4f}'.format(settings['speed'])])
+    if int(settings.get('bitrate') or 0) > 0:
+        cmd.extend(['-b:a', '{}k'.format(int(settings['bitrate']))])
+    if int(settings.get('sample_rate') or 0) > 0:
+        cmd.extend(['-ar', str(int(settings['sample_rate']))])
+    if int(settings.get('channels') or 0) > 0:
+        cmd.extend(['-ac', str(int(settings['channels']))])
+    cmd.extend(['-compression_level', str(int(settings.get('quality', 4)))])
+    if abs(float(settings.get('speed', 1.0)) - 1.0) > 1e-9:
+        cmd.extend(['-filter:a', 'atempo={:.4f}'.format(float(settings['speed']))])
     cmd.extend(['-f', 'mp3', tmp_path])
     return cmd
 
@@ -230,16 +273,17 @@ def _compress_one(src, final, tmp_path, settings, progress):
         return {'skipped': True, 'path': src}
     before = 0
     key = src
-    basename = os.path.basename(src)
-    progress.item_progress(key, 0.0, current=basename)
+    progress.item_progress(key, 0.0)
     try:
         before = os.path.getsize(src)
         parent = os.path.dirname(final)
         if parent:
             os.makedirs(parent, exist_ok=True)
-        source_duration = _probe_duration(src)
-        output_duration = source_duration / settings['speed'] if source_duration > 0 else 0.0
-        cmd = _build_command(src, tmp_path, settings)
+        probe = _probe(src, before)
+        source_duration = probe.get('duration', 0.0)
+        file_settings = _resolve_settings(settings, probe)
+        output_duration = source_duration / file_settings['speed'] if source_duration > 0 else 0.0
+        cmd = _build_command(src, tmp_path, file_settings)
         proc = subprocess.Popen(
             cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
             stderr=subprocess.PIPE, text=True, encoding='utf-8', errors='replace',
@@ -283,7 +327,7 @@ def _compress_one(src, final, tmp_path, settings, progress):
                 fraction = min(0.995, max(0.0, latest['out_time'] / output_duration))
                 if fraction - last_fraction >= 0.015 or (fraction >= 0.995 and last_fraction < 0.995):
                     last_fraction = fraction
-                    progress.item_progress(key, fraction, current=basename)
+                    progress.item_progress(key, fraction)
             time.sleep(0.12)
         reader.join(timeout=1.0)
         stderr = ''
@@ -294,7 +338,7 @@ def _compress_one(src, final, tmp_path, settings, progress):
                 proc.stderr.close()
         if cancelled:
             _safe_remove(tmp_path)
-            progress.clear_item(key, current=basename)
+            progress.clear_item(key)
             return {'skipped': True, 'path': src}
         if proc.returncode != 0:
             lines = [line.strip() for line in stderr.splitlines() if line.strip()]
@@ -306,34 +350,34 @@ def _compress_one(src, final, tmp_path, settings, progress):
             raise RuntimeError('الناتج فارغ أو غير موجود')
         os.replace(tmp_path, final)
         after = os.path.getsize(final)
-        progress.complete_item(key, current=basename)
+        progress.complete_item(key)
         return {'ok': True, 'path': src, 'before': before, 'after': after}
     except Exception as exc:
         _safe_remove(tmp_path)
-        progress.complete_item(key, current=basename)
+        progress.complete_item(key)
         return {'ok': False, 'path': src, 'error': str(exc), 'before': before}
 
 
 def run(root, options, progress):
     """Compress every MP3 under root; atomically replace or mirror into _comp."""
     options = options if isinstance(options, dict) else {}
-    bitrate = int(options.get('bitrate', 64))
-    sample_rate = int(options.get('sample_rate', 44100))
-    channels = int(options.get('channels', 2))
-    quality = int(options.get('quality', 4))
+    bitrate = int(options.get('bitrate') or 0)
+    sample_rate = int(options.get('sample_rate') or 0)
+    channels = int(options.get('channels') or 0)
+    quality = int(options.get('quality') if options.get('quality') is not None else -1)
     speed = float(options.get('speed', 1.0))
     mode = str(options.get('output_mode', 'overwrite'))
 
     if mode not in ('overwrite', 'comp'):
         raise ValueError('وضع الإخراج غير صالح')
-    if channels not in (1, 2):
-        raise ValueError('عدد القنوات يجب أن يكون 1 أو 2')
-    if not (16 <= bitrate <= 128):
-        raise ValueError('معدل البت يجب أن يكون بين 16 و 128 kbps')
-    if sample_rate not in (8000, 16000, 22050, 44100):
+    if channels not in (0, 1, 2):
+        raise ValueError('عدد القنوات يجب أن يكون كما الأصل أو 1 أو 2')
+    if bitrate != 0 and not (16 <= bitrate <= 320):
+        raise ValueError('معدل البت يجب أن يكون كما الأصل أو بين 16 و 320 kbps')
+    if sample_rate not in (0, 8000, 16000, 22050, 44100):
         raise ValueError('تردد العينات غير مدعوم')
-    if not (0 <= quality <= 9):
-        raise ValueError('جودة الضغط يجب أن تكون بين 0 و 9')
+    if not (quality == -1 or 0 <= quality <= 9):
+        raise ValueError('جودة الضغط يجب أن تكون افتراضية أو بين 0 و 9')
     if not (1.0 <= speed <= 2.0):
         raise ValueError('السرعة يجب أن تكون بين 1.0 و 2.0')
     if not shutil.which(FFMPEG):

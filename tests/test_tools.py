@@ -7,6 +7,7 @@ import sys
 import tempfile
 import time
 import unittest
+import zipfile
 
 import project
 import sdmp3_tools
@@ -59,7 +60,18 @@ class ToolboxTests(unittest.TestCase):
         self.assertEqual(tool['category'], 'صوتيات')
 
         schema = self.client.get('/api/tools/audio_compressor').get_json()
-        self.assertEqual(schema['presets']['output_mode'], 'overwrite')
+        self.assertEqual(schema['presets'], {
+            'bitrate': 0, 'sample_rate': 0, 'channels': 0,
+            'quality': -1, 'speed': 1.0, 'output_mode': 'overwrite',
+        })
+        originals = {}
+        for field in schema['fields']:
+            originals[field['key']] = [opt['value'] for opt in field['options']]
+        self.assertEqual(originals['bitrate'][0], 0)
+        self.assertEqual(originals['sample_rate'][0], 0)
+        self.assertEqual(originals['channels'][0], 0)
+        self.assertEqual(originals['quality'][0], -1)
+        self.assertEqual(schema['ui'].get('action_label'), 'ابدأ الضغط')
         keys = [field['key'] for field in schema['fields']]
         self.assertEqual(keys, ['bitrate', 'sample_rate', 'channels', 'quality',
                                 'speed', 'output_mode'])
@@ -72,6 +84,29 @@ class ToolboxTests(unittest.TestCase):
         self.assertEqual(coerced['channels'], 1)
         with self.assertRaises(sdmp3_tools.ToolError):
             sdmp3_tools.coerce_options(schema, {'bitrate': 999}, strict=True)
+
+    def test_presets_are_saved_on_change_without_touching_other_defaults(self):
+        response = self.client.post('/api/tools/audio_compressor/presets', json={
+            'options': {'bitrate': 48, 'speed': 1.5},
+        })
+        self.assertEqual(response.status_code, 200, response.get_json())
+        saved = response.get_json()['presets']
+        self.assertEqual(saved['bitrate'], 48)
+        self.assertEqual(saved['speed'], 1.5)
+        self.assertEqual(saved['sample_rate'], 0)
+        self.assertEqual(saved['channels'], 0)
+        self.assertEqual(saved['quality'], -1)
+        self.assertEqual(saved['output_mode'], 'overwrite')
+        schema = self.client.get('/api/tools/audio_compressor').get_json()
+        self.assertEqual(schema['presets']['bitrate'], 48)
+        self.assertEqual(schema['presets']['speed'], 1.5)
+        self.assertEqual(schema['presets']['sample_rate'], 0)
+        bad = self.client.post('/api/tools/audio_compressor/presets', json={
+            'options': {'bitrate': 999},
+        })
+        self.assertEqual(bad.status_code, 400)
+        missing = self.client.post('/api/tools/nope/presets', json={'options': {}})
+        self.assertEqual(missing.status_code, 404)
 
     def test_analysis_reports_totals_and_one_sample_per_folder(self):
         root = os.path.join(self.tmp, 'موسيقى')
@@ -225,6 +260,109 @@ class ToolboxTests(unittest.TestCase):
         self.assertEqual((snap['completed'], snap['total'], snap['percent']),
                          (1, 1, 100.0))
         self.assertTrue(seen_partial, 'expected partial percent before completion')
+
+    def _make_zip(self, zip_path, files):
+        with zipfile.ZipFile(zip_path, 'w', compression=zipfile.ZIP_DEFLATED) as zf:
+            for name, source in files.items():
+                zf.write(source, name)
+
+    def test_zip_analyze_and_overwrite_returns_same_zip(self):
+        source = os.path.join(self.tmp, 'zip_src')
+        nested = os.path.join(source, 'فرع')
+        os.makedirs(nested)
+        first = os.path.join(source, 'أول.mp3')
+        second = os.path.join(nested, 'ثاني.mp3')
+        _make_mp3(first, 440)
+        _make_mp3(second, 660)
+        archive = os.path.join(self.tmp, 'حزمة.zip')
+        self._make_zip(archive, {'أول.mp3': first, 'فرع/ثاني.mp3': second})
+
+        analyzed = self.client.post('/api/tools/audio_compressor/analyze',
+                                    json={'path': archive})
+        self.assertEqual(analyzed.status_code, 200, analyzed.get_json())
+        info = analyzed.get_json()
+        self.assertEqual(info['total_files'], 2)
+        self.assertEqual(info['root'], archive)
+        self.assertEqual(info['archive'], archive)
+
+        response = self.client.post('/api/tools/audio_compressor/run', json={
+            'path': archive,
+            'options': {
+                'bitrate': 32, 'sample_rate': 16000, 'channels': 1,
+                'quality': 9, 'speed': 1.0, 'output_mode': 'overwrite',
+            },
+        })
+        self.assertEqual(response.status_code, 200, response.get_json())
+        snap = self._wait_job(response.get_json()['job_id'])
+        self.assertEqual(snap['status'], 'done', snap)
+        result = snap['result']
+        self.assertEqual(result['root'], archive)
+        self.assertEqual(result['output_dir'], archive)
+        self.assertNotIn('_tool_zip_', json.dumps(result, ensure_ascii=False))
+        self.assertTrue(os.path.isfile(archive))
+        with zipfile.ZipFile(archive) as zf:
+            names = zf.namelist()
+            self.assertIn('أول.mp3', names)
+            self.assertIn('فرع/ثاني.mp3', names)
+            self.assertFalse(any('.tmp' in name for name in names))
+            self.assertGreater(zf.getinfo('أول.mp3').file_size, 0)
+            self.assertGreater(zf.getinfo('فرع/ثاني.mp3').file_size, 0)
+
+    def test_zip_comp_mode_writes_sibling_archive(self):
+        source = os.path.join(self.tmp, 'zip_comp_src')
+        os.makedirs(source)
+        first = os.path.join(source, 'صوت.mp3')
+        _make_mp3(first, 440)
+        archive = os.path.join(self.tmp, 'الحزمة.zip')
+        self._make_zip(archive, {'صوت.mp3': first})
+        with open(archive, 'rb') as handle:
+            before_bytes = handle.read()
+        response = self.client.post('/api/tools/audio_compressor/run', json={
+            'path': archive,
+            'options': {
+                'bitrate': 32, 'sample_rate': 16000, 'channels': 1,
+                'quality': 9, 'speed': 1.0, 'output_mode': 'comp',
+            },
+        })
+        self.assertEqual(response.status_code, 200, response.get_json())
+        snap = self._wait_job(response.get_json()['job_id'])
+        self.assertEqual(snap['status'], 'done', snap)
+        result = snap['result']
+        expected = os.path.join(self.tmp, 'الحزمة_comp.zip')
+        self.assertEqual(result['output_dir'], expected)
+        self.assertEqual(result['output_archive'], expected)
+        self.assertTrue(os.path.isfile(expected))
+        with open(archive, 'rb') as handle:
+            self.assertEqual(handle.read(), before_bytes)
+        with zipfile.ZipFile(expected) as zf:
+            self.assertIn('صوت.mp3', zf.namelist())
+            self.assertGreater(zf.getinfo('صوت.mp3').file_size, 0)
+
+    def test_zip_traversal_is_rejected(self):
+        archive = os.path.join(self.tmp, 'bad.zip')
+        with zipfile.ZipFile(archive, 'w') as zf:
+            zf.writestr('../خارج.txt', 'bad')
+        response = self.client.post('/api/tools/audio_compressor/analyze',
+                                    json={'path': archive})
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, 'خارج.txt')))
+
+    def test_original_defaults_keep_valid_audio(self):
+        root = os.path.join(self.tmp, 'original_defaults')
+        os.makedirs(root)
+        target = os.path.join(root, 'كما-الأصل.mp3')
+        _make_mp3(target, 440)
+        response = self.client.post('/api/tools/audio_compressor/run', json={
+            'path': root, 'options': {},
+        })
+        self.assertEqual(response.status_code, 200, response.get_json())
+        snap = self._wait_job(response.get_json()['job_id'])
+        self.assertEqual(snap['status'], 'done', snap)
+        self.assertEqual(snap['options']['bitrate'], 0)
+        self.assertEqual(snap['options']['quality'], -1)
+        self.assertTrue(os.path.isfile(target))
+        self.assertGreater(os.path.getsize(target), 0)
+        self.assertFalse(os.path.exists(target + '.tmp.mp3'))
 
     def test_single_mp3_file_target(self):
         target = os.path.join(self.tmp, 'واحد.mp3')

@@ -1521,7 +1521,7 @@ class TransferRouteTests(unittest.TestCase):
         page = client.get('/')
         self.assertEqual(page.status_code, 200)
         html = page.get_data(as_text=True)
-        self.assertIn('/static/sdmp3_group_ops.js', html)
+        self.assertIn('SDMP3GroupOps', html)
         self.assertIn('v{}'.format(project.get_app_version()), html)
         self.assertNotIn('groupParentModal', html)
         self.assertIn('data-bulk-act', html)
