@@ -7,65 +7,88 @@
     {
       "key": "bitrate",
       "label": "Bitrate",
-      "type": "range",
-      "min": 16,
-      "max": 128,
-      "step": 8,
-      "unit": "kbps",
+      "icon": "🎚️",
+      "type": "select",
       "default": 64,
-      "help": "معدل البت المستهدف لملفات MP3 (16k إلى 128k)."
+      "options": [
+        {"value": 16, "label": "16 kbps — Ultra light"},
+        {"value": 24, "label": "24 kbps — Voice"},
+        {"value": 32, "label": "32 kbps — Small"},
+        {"value": 48, "label": "48 kbps — Efficient"},
+        {"value": 64, "label": "64 kbps — Balanced"},
+        {"value": 96, "label": "96 kbps — High"},
+        {"value": 128, "label": "128 kbps — Best"}
+      ],
+      "help": "معدل البت المستهدف لملفات MP3."
     },
     {
       "key": "sample_rate",
       "label": "Sample Rate (Hz)",
+      "icon": "🎼",
       "type": "select",
       "default": 44100,
       "options": [
-        {"value": 8000, "label": "8000 Hz"},
-        {"value": 16000, "label": "16000 Hz"},
-        {"value": 22050, "label": "22050 Hz"},
-        {"value": 44100, "label": "44100 Hz"}
+        {"value": 8000, "label": "8000 Hz — Lowest"},
+        {"value": 16000, "label": "16000 Hz — Speech"},
+        {"value": 22050, "label": "22050 Hz — Compact"},
+        {"value": 44100, "label": "44100 Hz — Full"}
       ]
     },
     {
       "key": "channels",
       "label": "Channels",
+      "icon": "🎧",
       "type": "select",
       "default": 2,
       "options": [
-        {"value": 2, "label": "Stereo"},
-        {"value": 1, "label": "Mono"}
+        {"value": 2, "label": "Stereo — 2 channels"},
+        {"value": 1, "label": "Mono — 1 channel"}
       ]
     },
     {
       "key": "quality",
-      "label": "Compression Quality (0–9)",
-      "type": "range",
-      "min": 0,
-      "max": 9,
-      "step": 1,
+      "label": "Compression Level (0–9)",
+      "icon": "✨",
+      "type": "select",
       "default": 4,
+      "options": [
+        {"value": 0, "label": "0 — Best quality"},
+        {"value": 1, "label": "1 — Very high"},
+        {"value": 2, "label": "2 — High"},
+        {"value": 3, "label": "3 — Good"},
+        {"value": 4, "label": "4 — Balanced"},
+        {"value": 5, "label": "5 — Compact"},
+        {"value": 6, "label": "6 — Smaller"},
+        {"value": 7, "label": "7 — Much smaller"},
+        {"value": 8, "label": "8 — Tiny"},
+        {"value": 9, "label": "9 — Smallest / fastest"}
+      ],
       "help": "0 = أعلى جودة وأبطأ، 9 = أسرع وأصغر حجماً."
     },
     {
       "key": "speed",
-      "label": "Speed (1.0x–2.0x)",
-      "type": "range",
-      "min": 1.0,
-      "max": 2.0,
-      "step": 0.05,
-      "unit": "x",
+      "label": "Speed",
+      "icon": "⏩",
+      "type": "select",
       "default": 1.0,
-      "help": "تسريع الصوت باستخدام فلتر atempo (1.0 = بدون تغيير)."
+      "options": [
+        {"value": 1.0, "label": "1.0× — Original speed"},
+        {"value": 1.25, "label": "1.25× — Faster"},
+        {"value": 1.5, "label": "1.5× — Fast"},
+        {"value": 1.75, "label": "1.75× — Very fast"},
+        {"value": 2.0, "label": "2.0× — Double speed"}
+      ],
+      "help": "تسريع الصوت باستخدام فلتر atempo."
     },
     {
       "key": "output_mode",
       "label": "Output Mode",
+      "icon": "📁",
       "type": "select",
       "default": "overwrite",
       "options": [
         {"value": "overwrite", "label": "Safe Overwrite (Replace Originals)"},
-        {"value": "comp", "label": "Create <folder_name>_comp in Parent Directory"}
+        {"value": "comp", "label": "Create <folder_name>_comp in Parent"}
       ],
       "help": "الاستبدال الآمن يكتب ملفاً مؤقتاً ثم يستبدل الأصل بعد نجاح ffmpeg. وضع النسخ ينشئ مجلد _comp بجوار المجلد الأصلي."
     }

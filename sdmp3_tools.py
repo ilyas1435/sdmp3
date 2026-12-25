@@ -147,6 +147,8 @@ def _normalize_field(raw, index):
     }
     if raw.get('help'):
         field['help'] = str(raw['help'])
+    if raw.get('icon'):
+        field['icon'] = str(raw['icon'])
     if raw.get('unit'):
         field['unit'] = str(raw['unit'])
     if ftype == 'select':
@@ -408,42 +410,45 @@ class ToolProgress:
     def __init__(self, job_id, cancel_event):
         self.job_id = job_id
         self._cancel_event = cancel_event
+        self.lock = threading.Lock()
+        self.completed = 0
+        self.total = 0
 
     def cancelled(self):
         return self._cancel_event.is_set()
 
-    def set_total(self, total):
-        total = max(0, int(total or 0))
+    def _publish(self, current=None, message=None):
+        with self.lock:
+            completed = self.completed
+            total = self.total
         with _STATE_LOCK:
             if _STATE.get('job_id') != self.job_id:
                 return
+            _STATE['completed'] = completed
             _STATE['total'] = total
+            if current is not None:
+                _STATE['current'] = str(current)
+            if message is not None:
+                _STATE['message'] = str(message)
             _refresh_percent_locked()
+
+    def set_total(self, total):
+        with self.lock:
+            self.total = max(0, int(total or 0))
+        self._publish()
 
     def update(self, completed=None, total=None, current=None, message=None):
-        with _STATE_LOCK:
-            if _STATE.get('job_id') != self.job_id:
-                return
+        with self.lock:
             if total is not None:
-                _STATE['total'] = max(0, int(total))
+                self.total = max(0, int(total))
             if completed is not None:
-                _STATE['completed'] = max(0, int(completed))
-            if current is not None:
-                _STATE['current'] = str(current)
-            if message is not None:
-                _STATE['message'] = str(message)
-            _refresh_percent_locked()
+                self.completed = max(0, int(completed))
+        self._publish(current=current, message=message)
 
     def increment(self, amount=1, current=None, message=None):
-        with _STATE_LOCK:
-            if _STATE.get('job_id') != self.job_id:
-                return
-            _STATE['completed'] = max(0, int(_STATE.get('completed', 0)) + int(amount))
-            if current is not None:
-                _STATE['current'] = str(current)
-            if message is not None:
-                _STATE['message'] = str(message)
-            _refresh_percent_locked()
+        with self.lock:
+            self.completed += int(amount)
+        self._publish(current=current, message=message)
 
 
 def _refresh_percent_locked():

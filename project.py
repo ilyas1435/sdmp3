@@ -3452,7 +3452,11 @@ HTML_TEMPLATE = """
         .app-header .badge svg { stroke: var(--accent); width:19px; height:19px; }
         .app-header .header-text { min-width:0; }
         .app-header h1 { font-size: calc(17px * var(--font-scale)); color: var(--text); margin:0; font-weight: 700; letter-spacing: -0.1px; line-height:1.3; }
-        .app-header .header-settings { margin-inline-start: auto; width:34px; height:34px; flex-shrink:0; }
+        .app-header .header-actions { display:flex; align-items:center; gap:5px; margin-inline-start:auto; flex-shrink:0; }
+        .app-header .header-tasks, .app-header .header-settings { width:34px; height:34px; flex-shrink:0; position:relative; }
+        .app-header .header-tasks.is-running { color:var(--accent-text); border-color:var(--accent); background:var(--accent-soft); }
+        .header-task-badge { display:none; position:absolute; top:-6px; inset-inline-end:-6px; min-width:17px; height:17px; padding:0 3px; border-radius:999px; background:var(--accent-fill); color:var(--on-accent); font-family:var(--num-font); font-size:calc(8.5px * var(--font-scale)); line-height:17px; text-align:center; pointer-events:none; box-shadow:0 0 0 2px var(--surface-card); }
+        .header-tasks.is-running .header-task-badge { display:block; }
         .pill-row { display:flex; flex-wrap:wrap; align-items:center; row-gap:4px; margin-top:7px; }
         .app-header .pill { display:inline-flex; align-items:center; gap:6px; padding:0; border:0; background:none; border-radius:0; color:var(--text-muted); font-size:calc(11px * var(--font-scale)); line-height:1.5; white-space:nowrap; }
         /* The header carries the version only. State that can be wrong (Shizuku,
@@ -4370,7 +4374,8 @@ HTML_TEMPLATE = """
 
         /* ---- Advanced Toolbox (plugin tools in the file browsers) ---------- */
         .modal-content.modal-toolbox { max-width: 600px; height: min(80vh, 640px); max-height: min(84dvh, 680px); }
-        .modal-content.modal-tool { max-width: 620px; height: min(88vh, 760px); max-height: min(92dvh, 780px); }
+        .modal-content.modal-tool { max-width: 540px; height:auto; max-height:min(88dvh, 720px); }
+        .modal-content.modal-toolops { max-width: 440px; height:auto; max-height:min(84dvh, 560px); }
         .tool-target-line { display:flex; align-items:center; gap:6px; margin:8px 0; padding:7px 9px; border:1px solid var(--field-line); border-radius:9px; background:var(--surface-field); color:var(--text-muted); font-size:calc(11.5px * var(--font-scale)); flex-shrink:0; }
         .tool-target-line .icon { width:15px; height:15px; flex:0 0 auto; color:var(--accent); }
         .tool-target-line span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; direction:ltr; }
@@ -4391,37 +4396,35 @@ HTML_TEMPLATE = """
         .tool-modal-titles { flex:1 1 auto; min-width:0; }
         .tool-modal-titles h2 { margin:0; font-size:calc(15.5px * var(--font-scale)); line-height:1.4; }
         .tool-modal-titles .pill { margin-top:3px; display:inline-block; padding:3px 8px; }
-        .tool-analysis { background:var(--surface-field); border:1px solid var(--field-line); border-radius:11px; padding:10px 12px; margin-bottom:12px; font-size:calc(12px * var(--font-scale)); color:var(--text-muted); line-height:1.65; }
-        .tool-analysis-title { font-weight:600; color:var(--text); margin-bottom:6px; display:flex; align-items:center; gap:6px; }
-        .tool-stat-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(120px, 1fr)); gap:8px; }
-        .tool-stat { background:var(--surface-card-2); border:1px solid var(--field-line); border-radius:9px; padding:7px 9px; min-width:0; }
-        .tool-stat-label { display:block; font-size:calc(10px * var(--font-scale)); color:var(--text-muted); }
-        .tool-stat-value { display:block; font-size:calc(13px * var(--font-scale)); font-weight:600; color:var(--text); direction:ltr; overflow-wrap:anywhere; }
-        .tool-sample-list { margin-top:8px; border-top:1px solid var(--field-line); padding-top:7px; display:flex; flex-direction:column; gap:5px; max-height:150px; overflow:auto; }
-        .tool-sample-title { font-size:calc(10.5px * var(--font-scale)); color:var(--text-muted); margin-bottom:1px; }
-        .tool-sample { display:flex; flex-wrap:wrap; gap:4px 8px; align-items:baseline; font-size:calc(10.5px * var(--font-scale)); }
-        .tool-sample-folder { color:var(--accent-text); font-weight:600; direction:ltr; overflow-wrap:anywhere; }
-        .tool-sample-file { color:var(--text); direction:ltr; overflow-wrap:anywhere; }
-        .tool-sample-specs { color:var(--text-muted); direction:ltr; }
-        .tool-warning { margin-top:6px; color:var(--warning); font-size:calc(10.5px * var(--font-scale)); }
-        .tool-form { display:flex; flex-direction:column; gap:10px; }
-        .tool-field { background:var(--surface-field); border:1px solid var(--field-line); border-radius:10px; padding:9px 11px; }
-        .tool-field-label { display:flex; align-items:center; justify-content:space-between; gap:8px; margin:0 0 6px; color:var(--text); font-weight:600; font-size:calc(12.5px * var(--font-scale)); }
-        .tool-field-value { color:var(--accent-text); font-family:var(--num-font); font-size:calc(11.5px * var(--font-scale)); white-space:nowrap; direction:ltr; }
-        .tool-field select, .tool-field input[type="text"], .tool-field input[type="number"] { margin:0; min-height:40px; padding:8px 10px; font-size:calc(13px * var(--font-scale)); }
-        .tool-field textarea { margin:0; min-height:76px; }
+        .tool-analysis { display:flex; align-items:center; background:var(--surface-field); border:1px solid var(--field-line); border-radius:9px; padding:8px 10px; margin-bottom:8px; font-size:calc(11.5px * var(--font-scale)); color:var(--text-muted); line-height:1.5; flex-shrink:0; overflow-x:auto; white-space:nowrap; scrollbar-width:none; }
+        .tool-analysis::-webkit-scrollbar { display:none; }
+        .tool-analysis:empty { display:none; }
+        .tool-analysis-line { direction:ltr; color:var(--text); }
+        .tool-analysis-line b { color:var(--accent-text); font-weight:600; }
+        .tool-warning { color:var(--warning); font-size:calc(10.5px * var(--font-scale)); }
+        .tool-form { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:7px; }
+        .tool-field { background:var(--surface-field); border:1px solid var(--field-line); border-radius:9px; padding:7px 8px; min-width:0; }
+        .tool-field-label { display:flex; align-items:center; gap:5px; margin:0 0 5px; color:var(--text); font-weight:600; font-size:calc(11px * var(--font-scale)); line-height:1.35; min-width:0; }
+        .tool-field-icon { font-size:calc(13px * var(--font-scale)); line-height:1; flex:0 0 auto; }
+        .tool-field-text { min-width:0; white-space:normal; overflow-wrap:anywhere; line-height:1.25; }
+        .tool-field-value { margin-inline-start:auto; color:var(--accent-text); font-family:var(--num-font); font-size:calc(10.5px * var(--font-scale)); white-space:nowrap; direction:ltr; }
+        .tool-field select, .tool-field input[type="text"], .tool-field input[type="number"] { width:100%; box-sizing:border-box; margin:0; min-height:36px; padding:6px 8px; font-family:inherit; font-size:calc(11.5px * var(--font-scale)); border:1px solid var(--field-line); border-radius:7px; background:var(--surface-card-2); color:var(--text); outline:none; }
+        .tool-field select:focus, .tool-field input:focus, .tool-field textarea:focus { border-color:var(--accent); box-shadow:0 0 0 2px var(--accent-soft); }
+        .tool-field select:disabled { opacity:.6; }
+        .tool-field textarea { width:100%; box-sizing:border-box; margin:0; min-height:70px; padding:7px 8px; font-family:inherit; font-size:calc(11.5px * var(--font-scale)); border:1px solid var(--field-line); border-radius:7px; background:var(--surface-card-2); color:var(--text); }
         .tool-field input[type="range"] { width:100%; margin:0; accent-color:var(--accent); }
-        .tool-field-help { margin-top:5px; color:var(--text-muted); font-size:calc(10.5px * var(--font-scale)); line-height:1.55; }
-        .tool-switch { display:flex; align-items:center; gap:8px; margin:0; color:var(--text); font-weight:500; }
-        .tool-estimator { margin-top:10px; padding:9px 11px; border-radius:10px; border:1px solid var(--accent-line); background:var(--accent-soft); color:var(--accent-text); font-size:calc(12px * var(--font-scale)); line-height:1.7; }
+        .tool-field-help { display:none; }
+        .tool-switch { display:flex; align-items:center; gap:7px; margin:0; color:var(--text); font-weight:500; font-size:calc(11.5px * var(--font-scale)); }
+        .tool-field.is-wide { grid-column:1 / -1; }
+        .tool-estimator { display:flex; align-items:center; margin-top:8px; padding:8px 10px; border-radius:9px; border:1px solid var(--ok-line); background:var(--ok-soft); color:var(--success); font-size:calc(11.5px * var(--font-scale)); font-weight:600; line-height:1.5; white-space:nowrap; overflow-x:auto; scrollbar-width:none; }
+        .tool-estimator::-webkit-scrollbar { display:none; }
         .tool-estimator.is-over { border-color:var(--warning-line); background:var(--warning-soft); color:var(--warning); }
-        .tool-run-box { margin-top:12px; padding:10px 11px; border-radius:10px; border:1px solid var(--field-line); background:var(--surface-field); }
         .tool-progress-head { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; color:var(--text); font-size:calc(12px * var(--font-scale)); font-weight:600; }
         .tool-progress-head .num { color:var(--accent-text); }
         .tool-progress-track { height:8px; border-radius:999px; background:var(--bar-line); overflow:hidden; margin:8px 0 6px; }
         .tool-progress-fill { height:100%; width:0%; border-radius:999px; background:var(--accent-fill); transition:width .25s ease; }
         .tool-progress-current { min-height:1.4em; color:var(--text-muted); font-size:calc(10.5px * var(--font-scale)); direction:ltr; overflow-wrap:anywhere; }
-        .tool-result { margin-top:8px; font-size:calc(12px * var(--font-scale)); line-height:1.65; color:var(--text-muted); }
+        .tool-result { margin-top:8px; padding-top:8px; border-top:1px solid var(--field-line); font-size:calc(11.5px * var(--font-scale)); line-height:1.6; color:var(--text-muted); }
         .tool-result:empty { display:none; }
         .tool-result-title { font-weight:600; color:var(--text); margin-bottom:5px; }
         .tool-result.is-success .tool-result-title { color:var(--success); }
@@ -4430,7 +4433,11 @@ HTML_TEMPLATE = """
         .tool-result-rows { display:flex; flex-direction:column; gap:3px; }
         .tool-result-row { display:flex; gap:8px; justify-content:space-between; align-items:baseline; }
         .tool-result-row .tool-result-val { color:var(--text); font-family:var(--num-font); direction:ltr; text-align:end; overflow-wrap:anywhere; }
-        .tool-run-actions { display:flex; gap:8px; margin-top:8px; }
+        @media (max-width: 380px) {
+            .tool-field { padding:6px; }
+            .tool-field-label { font-size:calc(10px * var(--font-scale)); gap:3px; }
+            .tool-field select { padding:5px 4px; font-size:calc(10.5px * var(--font-scale)); }
+        }
 
         @media (prefers-reduced-motion: reduce) {
             *, *::before, *::after { transition: none !important; animation: none !important; }
@@ -4506,6 +4513,8 @@ HTML_TEMPLATE = """
     <symbol id="ico-trash" viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path><path d="M10 11v6"></path><path d="M14 11v6"></path><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path></symbol>
     <symbol id="ico-close" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></symbol>
     <symbol id="ico-toolbox" viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="13" rx="2"></rect><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path><line x1="3" y1="13" x2="21" y2="13"></line><line x1="12" y1="11" x2="12" y2="15"></line></symbol>
+    <symbol id="ico-tasks" viewBox="0 0 24 24"><path d="M9 6h11"></path><path d="M9 12h11"></path><path d="M9 18h11"></path><circle cx="4.5" cy="6" r="1.3"></circle><circle cx="4.5" cy="12" r="1.3"></circle><circle cx="4.5" cy="18" r="1.3"></circle></symbol>
+    <symbol id="ico-minimize" viewBox="0 0 24 24"><line x1="5" y1="12" x2="19" y2="12"></line></symbol>
     <symbol id="ico-chevron-right" viewBox="0 0 24 24"><polyline points="9 18 15 12 9 6"></polyline></symbol>
     <symbol id="ico-chevron-down" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"></polyline></symbol>
     <symbol id="ico-folder" viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></symbol>
@@ -4534,9 +4543,15 @@ HTML_TEMPLATE = """
                 <span class="pill num" id="appVersionPill">v{{ app_version }}</span>
             </div>
         </div>
-        <button type="button" class="icon-btn header-settings" onclick="openSettings()" aria-label="الإعدادات" title="الإعدادات والمظهر">
+        <div class="header-actions">
+            <button type="button" class="icon-btn header-tasks" id="headerTasksBtn" onclick="openToolOpsModal()" aria-label="المهام النشطة" title="المهام النشطة">
+                <svg class="icon" aria-hidden="true"><use href="#ico-tasks"></use></svg>
+                <span class="header-task-badge" id="headerTasksBadge"></span>
+            </button>
+            <button type="button" class="icon-btn header-settings" onclick="openSettings()" aria-label="الإعدادات" title="الإعدادات والمظهر">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1.08-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1.08 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
-        </button>
+            </button>
+        </div>
     </header>
 
     <!-- The whole task in one row: which volume files come from, the arrow,
@@ -5411,19 +5426,39 @@ HTML_TEMPLATE = """
             <div class="tool-analysis" id="toolAnalysisBox"></div>
             <form id="toolForm" class="tool-form" onsubmit="event.preventDefault(); startActiveTool();"></form>
             <div class="tool-estimator" id="toolEstimator" style="display:none;"></div>
-            <div class="tool-run-box" id="toolRunBox" style="display:none;">
-                <div class="tool-progress-head"><span id="toolProgressLabel">0 / 0 عنصر — 0%</span></div>
-                <div class="tool-progress-track"><div class="tool-progress-fill" id="toolProgressFill"></div></div>
-                <div class="tool-progress-current" id="toolProgressCurrent"></div>
-                <div class="tool-result" id="toolResultBox"></div>
-                <div class="tool-run-actions">
-                    <button type="button" class="btn btn-outline btn-sm" id="toolAbortBtn" onclick="cancelActiveTool()" style="display:none;">إلغاء التشغيل</button>
-                </div>
-            </div>
         </div>
         <div class="modal-footer">
             <button type="button" class="btn btn-outline" id="toolCloseBtn" onclick="closeToolModal()">إغلاق</button>
             <button type="button" class="btn btn-primary" id="toolRunBtn" onclick="startActiveTool()">تشغيل</button>
+        </div>
+    </div>
+</div>
+
+<div class="modal" id="toolOpsModal" onclick="closeToolOpsBackdrop(event)">
+    <div class="modal-content modal-toolops">
+        <div class="modal-head-row">
+            <span class="tool-modal-icon" id="toolOpsIcon">🧰</span>
+            <div class="tool-modal-titles">
+                <h2>المهام النشطة</h2>
+                <span class="pill" id="toolOpsStatusPill">خامل</span>
+            </div>
+            <button type="button" class="icon-btn" onclick="minimizeToolOpsModal()" aria-label="تصغير" title="تصغير — يستمر التشغيل في الخلفية">
+                <svg class="icon" aria-hidden="true"><use href="#ico-minimize"></use></svg>
+            </button>
+        </div>
+        <div class="tool-target-line">
+            <svg class="icon" aria-hidden="true"><use href="#ico-folder"></use></svg>
+            <span id="toolOpsTarget"></span>
+        </div>
+        <div class="modal-body" id="toolOpsBody">
+            <div class="tool-progress-head"><span id="toolProgressLabel">0 / 0 عنصر — 0%</span></div>
+            <div class="tool-progress-track"><div class="tool-progress-fill" id="toolProgressFill"></div></div>
+            <div class="tool-progress-current" id="toolProgressCurrent"></div>
+            <div class="tool-result" id="toolResultBox"></div>
+        </div>
+        <div class="modal-footer">
+            <button type="button" class="btn btn-outline" id="toolOpsMinimizeBtn" onclick="minimizeToolOpsModal()">تصغير</button>
+            <button type="button" class="btn btn-outline" id="toolAbortBtn" onclick="cancelActiveTool()" style="display:none;">إلغاء التشغيل</button>
         </div>
     </div>
 </div>
@@ -7333,6 +7368,7 @@ HTML_TEMPLATE = """
     let toolAnalyzeSeq = 0;
     let toolPollTimer = null;
     let toolRunning = false;
+    let toolLastSnapshot = null;
 
     function toolErrorText(response, data) {
         if (data && data.error) return data.error;
@@ -7347,6 +7383,26 @@ HTML_TEMPLATE = """
                 return data;
             });
         });
+    }
+
+    function toolActionLabel() {
+        return (activeToolSchema && activeToolSchema.ui && activeToolSchema.ui.action_label)
+            ? activeToolSchema.ui.action_label : 'تشغيل';
+    }
+
+    function setHeaderTasksState(running, percent) {
+        let btn = document.getElementById('headerTasksBtn');
+        let badge = document.getElementById('headerTasksBadge');
+        if (!btn || !badge) return;
+        btn.classList.toggle('is-running', !!running);
+        if (running) {
+            let p = Math.max(0, Math.min(100, Number(percent || 0)));
+            badge.textContent = Math.round(p) + '%';
+            btn.title = 'المهام النشطة — ' + Math.round(p) + '%';
+        } else {
+            badge.textContent = '';
+            btn.title = 'المهام النشطة';
+        }
     }
 
     function openToolbox(path, isDir, btnEl) {
@@ -7451,18 +7507,6 @@ HTML_TEMPLATE = """
         });
     }
 
-    function formatToolValue(field, value) {
-        let text = String(value);
-        if (field.type === 'range' || field.type === 'number') {
-            let step = Number(field.step || 1);
-            if (step < 1) text = Number(value).toFixed(2);
-            else if (Number(value) % 1 !== 0) text = String(Number(value));
-        }
-        if (!field.unit) return text;
-        if (field.unit === 'x' || field.unit === '×') return text + '×';
-        return text + ' ' + field.unit;
-    }
-
     function renderToolFields(schema) {
         let form = document.getElementById('toolForm');
         form.innerHTML = '';
@@ -7470,11 +7514,21 @@ HTML_TEMPLATE = """
         (schema.fields || []).forEach(function(field) {
             let wrap = document.createElement('div');
             wrap.className = 'tool-field';
+            if (field.type === 'textarea' || field.type === 'range') wrap.classList.add('is-wide');
+            if (field.help) wrap.title = field.help;
             let value = presets[field.key] !== undefined ? presets[field.key] : field.default;
             let label = document.createElement('label');
             label.className = 'tool-field-label';
             label.setAttribute('for', 'toolField_' + field.key);
+            if (field.icon) {
+                let iconEl = document.createElement('span');
+                iconEl.className = 'tool-field-icon';
+                iconEl.setAttribute('aria-hidden', 'true');
+                iconEl.textContent = field.icon;
+                label.appendChild(iconEl);
+            }
             let labelText = document.createElement('span');
+            labelText.className = 'tool-field-text';
             labelText.textContent = field.label || field.key;
             label.appendChild(labelText);
             let input;
@@ -7495,7 +7549,7 @@ HTML_TEMPLATE = """
             } else if (field.type === 'range') {
                 let valueOut = document.createElement('span');
                 valueOut.className = 'tool-field-value';
-                valueOut.textContent = formatToolValue(field, value);
+                valueOut.textContent = String(value);
                 label.appendChild(valueOut);
                 input = document.createElement('input');
                 input.type = 'range';
@@ -7507,7 +7561,7 @@ HTML_TEMPLATE = """
                 if (field.step !== undefined) input.step = field.step;
                 input.value = value;
                 input.oninput = function() {
-                    valueOut.textContent = formatToolValue(field, input.value);
+                    valueOut.textContent = String(input.value);
                     updateToolEstimator();
                 };
             } else if (field.type === 'number') {
@@ -7557,12 +7611,6 @@ HTML_TEMPLATE = """
                 wrap.appendChild(label);
                 wrap.appendChild(input);
             }
-            if (field.help) {
-                let help = document.createElement('div');
-                help.className = 'tool-field-help';
-                help.textContent = field.help;
-                wrap.appendChild(help);
-            }
             form.appendChild(wrap);
         });
     }
@@ -7577,7 +7625,7 @@ HTML_TEMPLATE = """
                 let matched = toolOptionList(field).filter(function(opt) {
                     return String(opt.value) === String(el.value);
                 })[0];
-                options[field.key] = matched ? matched.value : el.value;
+                options[field.key] = matched ? matched.value : field.default;
             } else if (field.type === 'range' || field.type === 'number') {
                 let num = Number(el.value);
                 options[field.key] = isNaN(num) ? field.default : num;
@@ -7590,95 +7638,42 @@ HTML_TEMPLATE = """
         return options;
     }
 
-    function appendToolStat(grid, label, value) {
-        let stat = document.createElement('div');
-        stat.className = 'tool-stat';
-        let labelEl = document.createElement('span');
-        labelEl.className = 'tool-stat-label';
-        labelEl.textContent = label;
-        let valueEl = document.createElement('span');
-        valueEl.className = 'tool-stat-value';
-        valueEl.textContent = value;
-        stat.appendChild(labelEl);
-        stat.appendChild(valueEl);
-        grid.appendChild(stat);
-    }
-
     function renderToolAnalysis(data, schema) {
         let box = document.getElementById('toolAnalysisBox');
         box.innerHTML = '';
-        let isAudio = (schema.ui && schema.ui.summary === 'audio') || (data && typeof data.total_files === 'number');
+        box.title = '';
+        if (!data) return;
+        let isAudio = (schema.ui && schema.ui.summary === 'audio') || (typeof data.total_files === 'number');
         if (isAudio) {
-            let title = document.createElement('div');
-            title.className = 'tool-analysis-title';
-            title.textContent = 'ملخص المجلد';
-            box.appendChild(title);
-            let grid = document.createElement('div');
-            grid.className = 'tool-stat-grid';
-            appendToolStat(grid, 'عدد الملفات', String(data.total_files || 0));
-            appendToolStat(grid, 'الحجم الكلي', formatBytes(data.total_size || 0) + (data.total_size_mb !== undefined ? ' (' + data.total_size_mb + ' MB)' : ''));
-            let dur = Number(data.total_duration || 0);
-            let durText = dur.toFixed(1) + ' ث';
-            if (dur >= 60 && typeof humanDuration === 'function') durText += ' — ' + humanDuration(Math.round(dur));
-            appendToolStat(grid, 'المدة الكلية', durText);
-            box.appendChild(grid);
+            let totalFiles = Number(data.total_files || 0);
+            let sizeMb = data.total_size_mb !== undefined ? Number(data.total_size_mb) : Number(data.total_size || 0) / 1048576;
+            if (!isFinite(sizeMb)) sizeMb = 0;
+            let sizeText = sizeMb >= 1 ? sizeMb.toFixed(1) : sizeMb.toFixed(2);
             let samples = Array.isArray(data.samples) ? data.samples : [];
-            if (samples.length) {
-                let list = document.createElement('div');
-                list.className = 'tool-sample-list';
-                let sampleTitle = document.createElement('div');
-                sampleTitle.className = 'tool-sample-title';
-                sampleTitle.textContent = 'عينة مواصفات لكل مجلد (ملف واحد)';
-                list.appendChild(sampleTitle);
-                samples.forEach(function(sample) {
-                    let row = document.createElement('div');
-                    row.className = 'tool-sample';
-                    let folderEl = document.createElement('span');
-                    folderEl.className = 'tool-sample-folder';
-                    folderEl.textContent = sample.folder || 'الجذر';
-                    let fileEl = document.createElement('span');
-                    fileEl.className = 'tool-sample-file';
-                    fileEl.textContent = sample.file || '';
-                    let specsEl = document.createElement('span');
-                    specsEl.className = 'tool-sample-specs';
-                    let bitrate = Number(sample.bitrate || 0);
-                    let rate = Number(sample.sample_rate || 0);
-                    let channels = Number(sample.channels || 0);
-                    let parts = [
-                        bitrate > 0 ? Math.round(bitrate / 1000) + ' kbps' : '— kbps',
-                        rate > 0 ? rate + ' Hz' : '— Hz',
-                        channels === 1 ? 'Mono' : (channels === 2 ? 'Stereo' : (channels > 0 ? channels + ' ch' : '— ch'))
-                    ];
-                    specsEl.textContent = parts.join(' · ');
-                    row.appendChild(folderEl);
-                    row.appendChild(fileEl);
-                    row.appendChild(specsEl);
-                    list.appendChild(row);
-                });
-                box.appendChild(list);
+            let sample = samples[0] || {};
+            for (let i = 0; i < samples.length; i++) {
+                if (Number(samples[i].bitrate || 0) > 0) { sample = samples[i]; break; }
             }
-            let notes = Array.isArray(data.warnings) ? data.warnings.slice() : [];
-            if (data.ffmpeg === false) notes.unshift('ffmpeg غير مثبت — لا يمكن تشغيل الضغط');
-            if (notes.length) {
-                let warn = document.createElement('div');
-                warn.className = 'tool-warning';
-                warn.textContent = notes.slice(0, 5).join(' | ');
-                box.appendChild(warn);
-            }
+            let bitrate = Number(sample.bitrate || 0);
+            let kbps = bitrate > 0 ? Math.round(bitrate / 1000) : 0;
+            let hz = Number(sample.sample_rate || 0);
+            let channels = Number(sample.channels || 0);
+            let chText = channels === 1 ? 'Mono' : (channels === 2 ? 'Stereo' : (channels > 0 ? channels + ' ch' : '—'));
+            let sampleText = (kbps > 0 ? kbps + ' kbps' : '— kbps') + ' / ' + (hz > 0 ? hz + ' Hz' : '— Hz') + ' / ' + chText;
+            let line = document.createElement('span');
+            line.className = 'tool-analysis-line';
+            line.textContent = totalFiles + ' files • ' + sizeText + ' MB • Sample: ' + sampleText;
+            box.appendChild(line);
+            if (Array.isArray(data.warnings) && data.warnings.length) box.title = data.warnings.join(' | ');
         } else {
-            let title = document.createElement('div');
-            title.className = 'tool-analysis-title';
-            title.textContent = 'نتيجة التحليل';
-            box.appendChild(title);
-            let grid = document.createElement('div');
-            grid.className = 'tool-stat-grid';
+            let parts = [];
             Object.keys(data || {}).forEach(function(key) {
                 if (key === 'tool_id') return;
                 let value = data[key];
                 if (value === null || typeof value === 'object') return;
-                appendToolStat(grid, key, String(value));
+                parts.push(key + ': ' + String(value));
             });
-            box.appendChild(grid);
+            box.textContent = parts.join(' • ');
         }
     }
 
@@ -7694,65 +7689,64 @@ HTML_TEMPLATE = """
         let bitrate = Number(options.bitrate || 0);
         let speed = Number(options.speed || 1);
         if (!(speed > 0)) speed = 1;
+        let sampleRate = Number(options.sample_rate || 44100);
+        let channels = Number(options.channels || 2);
+        let quality = Number(options.quality || 0);
         let duration = Number(activeToolAnalysis.total_duration || 0);
         let totalSize = Number(activeToolAnalysis.total_size || 0);
-        // bitrate is in kbps, so convert to bits/s before dividing by 8.
-        let estimatedBytes = (duration / speed) * ((bitrate * 1000) / 8);
+        let bytesPerSecond = (bitrate * 1000) / 8;
+        let baseBytes = (duration / speed) * bytesPerSecond;
+        let rateFactor = 1.0;
+        if (sampleRate <= 8000) rateFactor = 0.55;
+        else if (sampleRate <= 16000) rateFactor = 0.68;
+        else if (sampleRate <= 22050) rateFactor = 0.82;
+        let channelFactor = channels === 1 ? 0.72 : 1.0;
+        let qualityFactor = 1.06 - Math.min(9, Math.max(0, quality)) * 0.02;
+        let estimatedBytes = baseBytes * rateFactor * channelFactor * qualityFactor;
         let savedBytes = totalSize - estimatedBytes;
         let savedPct = totalSize > 0 ? (savedBytes / totalSize) * 100 : 0;
-        let line = 'الحجم التقديري بعد الضغط: ' + formatBytes(estimatedBytes) +
-            ' (' + (estimatedBytes / 1048576).toFixed(2) + ' MB) — التوفير المتوقع: ' +
-            savedPct.toFixed(1) + '%';
-        if (totalSize > 0) {
-            line += ' (' + (savedBytes >= 0 ? 'توفير ' : 'زيادة ') + formatBytes(Math.abs(savedBytes)) + ')';
+        let pct = Math.abs(savedPct);
+        let pctText = pct >= 10 ? pct.toFixed(0) : pct.toFixed(1);
+        let sizeText = formatBytes(estimatedBytes);
+        if (savedPct >= 0) {
+            box.textContent = '📉 Save ~' + pctText + '% • Est. Final Size: ' + sizeText;
+        } else {
+            box.textContent = '📈 Increase ~' + pctText + '% • Est. Final Size: ' + sizeText;
         }
-        box.textContent = line;
-        box.classList.toggle('is-over', savedBytes < 0);
-        box.style.display = 'block';
+        box.classList.toggle('is-over', savedPct < 0);
+        box.style.display = 'flex';
     }
 
     function openToolModal(toolId) {
         activeToolSchema = null;
         activeToolAnalysis = null;
-        activeToolJobId = '';
-        toolRunning = false;
-        if (toolPollTimer) { clearTimeout(toolPollTimer); toolPollTimer = null; }
+        toolAnalyzeSeq += 1;
+        let seq = toolAnalyzeSeq;
         document.getElementById('toolModalIcon').textContent = '🧰';
         document.getElementById('toolModalName').textContent = 'جاري تحميل الأداة…';
         let cat = document.getElementById('toolModalCategory');
         cat.textContent = '';
         cat.style.display = 'none';
         document.getElementById('toolModalTarget').textContent = toolTarget ? toolTarget.path : '';
-        document.getElementById('toolAnalysisBox').textContent = '';
+        let analysisBox = document.getElementById('toolAnalysisBox');
+        analysisBox.textContent = '';
+        analysisBox.title = '';
         document.getElementById('toolForm').innerHTML = '';
         let estimator = document.getElementById('toolEstimator');
         estimator.style.display = 'none';
         estimator.classList.remove('is-over');
-        document.getElementById('toolRunBox').style.display = 'none';
-        let resultBox = document.getElementById('toolResultBox');
-        resultBox.innerHTML = '';
-        resultBox.className = 'tool-result';
-        document.getElementById('toolProgressFill').style.width = '0%';
-        document.getElementById('toolProgressLabel').textContent = '0 / 0 عنصر — 0%';
-        document.getElementById('toolProgressCurrent').textContent = '';
-        let abortBtn = document.getElementById('toolAbortBtn');
-        abortBtn.style.display = 'none';
-        abortBtn.disabled = false;
-        document.getElementById('toolHeadCloseBtn').disabled = false;
-        document.getElementById('toolCloseBtn').disabled = false;
+        estimator.textContent = '';
         let runBtn = document.getElementById('toolRunBtn');
         runBtn.disabled = true;
         runBtn.textContent = 'تشغيل';
         bringModalToFront('toolModal');
         document.getElementById('toolModal').style.display = 'flex';
-        let seq = ++toolAnalyzeSeq;
         fetchToolJson('/api/tools/' + encodeURIComponent(toolId)).then(function(schema) {
             if (seq !== toolAnalyzeSeq) return;
             if (!toolTarget) throw new Error('لم يتم تحديد مجلد');
             activeToolSchema = schema;
             renderToolHeader(schema);
             renderToolFields(schema);
-            let analysisBox = document.getElementById('toolAnalysisBox');
             analysisBox.innerHTML = '<div class="tool-empty">جاري تحليل المجلد…</div>';
             return fetchToolJson('/api/tools/' + encodeURIComponent(toolId) + '/analyze', {
                 method: 'POST',
@@ -7763,8 +7757,8 @@ HTML_TEMPLATE = """
                 activeToolAnalysis = data;
                 renderToolAnalysis(data, schema);
                 updateToolEstimator();
-                runBtn.disabled = false;
-                runBtn.textContent = (schema.ui && schema.ui.action_label) ? schema.ui.action_label : 'تشغيل';
+                runBtn.disabled = !!toolRunning;
+                runBtn.textContent = toolRunning ? 'أداة أخرى قيد التشغيل' : toolActionLabel();
             }).catch(function(err) {
                 if (seq !== toolAnalyzeSeq) return;
                 analysisBox.innerHTML = '';
@@ -7772,84 +7766,213 @@ HTML_TEMPLATE = """
                 warn.className = 'tool-warning';
                 warn.textContent = err.message || 'فشل تحليل المجلد';
                 analysisBox.appendChild(warn);
-                runBtn.disabled = false;
-                runBtn.textContent = (schema.ui && schema.ui.action_label) ? schema.ui.action_label : 'تشغيل';
+                runBtn.disabled = !!toolRunning;
+                runBtn.textContent = toolRunning ? 'أداة أخرى قيد التشغيل' : toolActionLabel();
             });
         }).catch(function(err) {
             if (seq !== toolAnalyzeSeq) return;
             document.getElementById('toolModalName').textContent = 'تعذر تحميل الأداة';
-            let box = document.getElementById('toolAnalysisBox');
-            box.innerHTML = '';
+            analysisBox.innerHTML = '';
             let warn = document.createElement('div');
             warn.className = 'tool-warning';
             warn.textContent = err.message || 'تعذر تحميل الأداة';
-            box.appendChild(warn);
+            analysisBox.appendChild(warn);
         });
     }
 
     function closeToolModal() {
-        if (toolRunning) return;
         document.getElementById('toolModal').style.display = 'none';
-        if (toolPollTimer) { clearTimeout(toolPollTimer); toolPollTimer = null; }
+        toolAnalyzeSeq += 1;
         activeToolSchema = null;
         activeToolAnalysis = null;
-        activeToolJobId = '';
-        toolAnalyzeSeq++;
+        toolTarget = null;
     }
 
     function closeToolBackdrop(event) {
         if (event.target === document.getElementById('toolModal')) closeToolModal();
     }
 
-    function setToolRunningUi(running) {
-        document.getElementById('toolHeadCloseBtn').disabled = running;
-        document.getElementById('toolCloseBtn').disabled = running;
+    function openToolOpsModal() {
+        bringModalToFront('toolOpsModal');
+        document.getElementById('toolOpsModal').style.display = 'flex';
+        let data = toolLastSnapshot;
+        if (data && data.status && data.status !== 'idle') {
+            if (data.active && data.status === 'running') {
+                let box = document.getElementById('toolResultBox');
+                box.innerHTML = '';
+                box.className = 'tool-result';
+                let abortBtn = document.getElementById('toolAbortBtn');
+                abortBtn.style.display = 'inline-flex';
+                abortBtn.disabled = false;
+                updateToolProgressUi(data);
+            } else {
+                renderToolOpsSnapshot(data);
+            }
+        } else if (!toolRunning) {
+            document.getElementById('toolOpsIcon').textContent = '🧰';
+            document.getElementById('toolOpsTarget').textContent = '';
+            document.getElementById('toolOpsStatusPill').textContent = 'خامل';
+            document.getElementById('toolProgressLabel').textContent = '0 / 0 عنصر — 0%';
+            document.getElementById('toolProgressCurrent').textContent = 'لا توجد مهام نشطة';
+            document.getElementById('toolProgressFill').style.width = '0%';
+            let box = document.getElementById('toolResultBox');
+            box.innerHTML = '';
+            box.className = 'tool-result';
+            document.getElementById('toolAbortBtn').style.display = 'none';
+        }
+    }
+
+    function minimizeToolOpsModal() {
+        document.getElementById('toolOpsModal').style.display = 'none';
+    }
+
+    function closeToolOpsBackdrop(event) {
+        if (event.target === document.getElementById('toolOpsModal')) minimizeToolOpsModal();
+    }
+
+    function updateToolProgressUi(data) {
+        let completed = Number(data.completed || 0);
+        let total = Number(data.total || 0);
+        let percent = total > 0 ? (completed / total) * 100 : Number(data.percent || 0);
+        if (data.status === 'done') percent = 100;
+        if (!isFinite(percent)) percent = 0;
+        percent = Math.max(0, Math.min(100, percent));
+        let fill = document.getElementById('toolProgressFill');
+        if (fill) fill.style.width = percent.toFixed(1) + '%';
+        let label = document.getElementById('toolProgressLabel');
+        if (label) label.textContent = completed + ' / ' + total + ' عنصر — ' + Math.round(percent) + '%';
+        let current = document.getElementById('toolProgressCurrent');
+        if (current) current.textContent = data.current || data.message || '';
+        let targetEl = document.getElementById('toolOpsTarget');
+        if (targetEl && data.root) targetEl.textContent = data.root;
+        let pill = document.getElementById('toolOpsStatusPill');
+        if (pill) {
+            if (data.active && data.status === 'running') pill.textContent = Math.round(percent) + '%';
+            else if (data.status === 'done') pill.textContent = 'مكتمل';
+            else if (data.status === 'cancelled') pill.textContent = 'ملغي';
+            else if (data.status === 'error') pill.textContent = 'فشل';
+        }
+        if (data.active && data.status === 'running') setHeaderTasksState(true, percent);
+    }
+
+    function renderToolOpsSnapshot(data) {
         let abortBtn = document.getElementById('toolAbortBtn');
-        abortBtn.style.display = running ? 'inline-flex' : 'none';
-        if (running) document.getElementById('toolRunBtn').disabled = true;
+        if (abortBtn) abortBtn.style.display = 'none';
+        updateToolProgressUi(data);
+        if (data.status === 'done') renderToolResult(data.result, 'success');
+        else if (data.status === 'cancelled') renderToolResult(data.result, 'cancelled');
+        else if (data.status === 'error') renderToolResultError(data.error || 'فشل التشغيل');
+        else {
+            let box = document.getElementById('toolResultBox');
+            box.innerHTML = '';
+            box.className = 'tool-result';
+        }
     }
 
     function startActiveTool() {
         if (toolRunning || !activeToolSchema || !toolTarget) return;
         let schema = activeToolSchema;
+        let target = {path: toolTarget.path, name: toolTarget.name, mode: toolTarget.mode};
         let options = collectToolOptions();
-        document.getElementById('toolRunBox').style.display = 'block';
+        document.getElementById('toolModal').style.display = 'none';
+        document.getElementById('toolOpsIcon').textContent = schema.icon || '🧰';
+        document.getElementById('toolOpsTarget').textContent = target.path;
+        document.getElementById('toolOpsStatusPill').textContent = 'قيد التشغيل';
+        document.getElementById('toolProgressLabel').textContent = 'جاري بدء التشغيل…';
+        document.getElementById('toolProgressCurrent').textContent = '';
+        document.getElementById('toolProgressFill').style.width = '0%';
         let resultBox = document.getElementById('toolResultBox');
         resultBox.innerHTML = '';
         resultBox.className = 'tool-result';
-        document.getElementById('toolProgressFill').style.width = '0%';
-        document.getElementById('toolProgressLabel').textContent = '0 / 0 عنصر — 0%';
-        document.getElementById('toolProgressCurrent').textContent = '';
         let abortBtn = document.getElementById('toolAbortBtn');
-        abortBtn.disabled = false;
+        abortBtn.style.display = 'inline-flex';
+        abortBtn.disabled = true;
         toolRunning = true;
         activeToolJobId = '';
-        setToolRunningUi(true);
-        document.getElementById('toolRunBtn').textContent = 'جاري التشغيل…';
+        toolLastSnapshot = null;
+        setHeaderTasksState(true, 0);
+        let runBtn = document.getElementById('toolRunBtn');
+        if (runBtn) { runBtn.disabled = true; runBtn.textContent = 'جاري التشغيل…'; }
+        bringModalToFront('toolOpsModal');
+        document.getElementById('toolOpsModal').style.display = 'flex';
         fetchToolJson('/api/tools/' + encodeURIComponent(schema.id) + '/run', {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({path: toolTarget.path, options: options})
+            body: JSON.stringify({path: target.path, options: options})
         }).then(function(data) {
             activeToolJobId = data.job_id || (data.job && data.job.job_id) || '';
             if (!activeToolJobId) throw new Error('لم يبدأ التشغيل');
-            toolPollTimer = setTimeout(pollToolProgress, 200);
+            let jobSnap = data.job || {};
+            toolLastSnapshot = Object.assign({}, jobSnap, {
+                job_id: activeToolJobId,
+                tool_id: schema.id,
+                root: target.path,
+                status: jobSnap.status || 'running',
+                active: true
+            });
+            abortBtn.disabled = false;
+            updateToolProgressUi(toolLastSnapshot);
+            toolPollTimer = setTimeout(pollToolProgress, 180);
         }).catch(function(err) {
             finishToolRunError(err.message || 'تعذر بدء التشغيل');
         });
     }
 
-    function updateToolProgress(data) {
-        let completed = Number(data.completed || 0);
-        let total = Number(data.total || 0);
-        let percent = Number(data.percent || 0);
-        if (total > 0) percent = Math.min(100, Math.max(0, (completed / total) * 100));
-        if (data.status === 'done') percent = 100;
-        if (isNaN(percent)) percent = 0;
-        document.getElementById('toolProgressFill').style.width = percent.toFixed(1) + '%';
-        document.getElementById('toolProgressLabel').textContent =
-            completed + ' / ' + total + ' عنصر — ' + Math.round(percent) + '%';
-        document.getElementById('toolProgressCurrent').textContent = data.current || data.message || '';
+    function pollToolProgress() {
+        if (!toolRunning || !activeToolJobId) return;
+        let jobId = activeToolJobId;
+        fetch('/api/tool-progress', {cache: 'no-store'}).then(function(r) { return r.json(); }).then(function(data) {
+            if (!toolRunning || jobId !== activeToolJobId) return;
+            if (data.job_id && data.job_id !== jobId) {
+                toolPollTimer = setTimeout(pollToolProgress, 500);
+                return;
+            }
+            toolLastSnapshot = data;
+            let stillRunning = !!data.active && data.status === 'running';
+            updateToolProgressUi(data);
+            if (stillRunning) {
+                toolPollTimer = setTimeout(pollToolProgress, 350);
+                return;
+            }
+            toolRunning = false;
+            activeToolJobId = '';
+            if (toolPollTimer) { clearTimeout(toolPollTimer); toolPollTimer = null; }
+            setHeaderTasksState(false, 0);
+            let abortBtn = document.getElementById('toolAbortBtn');
+            if (abortBtn) { abortBtn.style.display = 'none'; abortBtn.disabled = false; }
+            let runBtn = document.getElementById('toolRunBtn');
+            if (runBtn) { runBtn.disabled = false; runBtn.textContent = toolActionLabel(); }
+            if (data.status === 'done') {
+                renderToolResult(data.result, 'success');
+            } else if (data.status === 'cancelled') {
+                renderToolResult(data.result, 'cancelled');
+            } else {
+                renderToolResultError(data.error || 'فشل التشغيل');
+            }
+            refreshBrowserAfterTool();
+            if (typeof showAppToast === 'function') {
+                if (data.status === 'done') showAppToast('اكتملت مهمة الأداة.', 'success');
+                else if (data.status === 'cancelled') showAppToast('تم إلغاء مهمة الأداة.', 'info');
+                else showAppToast('فشلت مهمة الأداة.', 'error');
+            }
+        }).catch(function() {
+            if (!toolRunning || jobId !== activeToolJobId) return;
+            toolPollTimer = setTimeout(pollToolProgress, 800);
+        });
+    }
+
+    function cancelActiveTool() {
+        if (!toolRunning || !activeToolJobId) return;
+        let abortBtn = document.getElementById('toolAbortBtn');
+        abortBtn.disabled = true;
+        document.getElementById('toolProgressCurrent').textContent = 'جاري إلغاء التشغيل…';
+        fetch('/api/tools/cancel', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({job_id: activeToolJobId})
+        }).catch(function() {
+            abortBtn.disabled = false;
+        });
     }
 
     function addToolResultRow(container, label, value) {
@@ -7934,75 +8057,55 @@ HTML_TEMPLATE = """
     function finishToolRunError(message) {
         toolRunning = false;
         activeToolJobId = '';
-        setToolRunningUi(false);
-        let runBtn = document.getElementById('toolRunBtn');
-        runBtn.disabled = false;
-        runBtn.textContent = (activeToolSchema && activeToolSchema.ui && activeToolSchema.ui.action_label)
-            ? activeToolSchema.ui.action_label : 'تشغيل';
-        renderToolResultError(message);
-        refreshBrowserAfterTool();
-    }
-
-    function pollToolProgress() {
-        if (!toolRunning || !activeToolJobId) return;
-        let jobId = activeToolJobId;
-        fetch('/api/tool-progress', {cache: 'no-store'}).then(function(r) { return r.json(); }).then(function(data) {
-            if (!toolRunning || jobId !== activeToolJobId) return;
-            if (data.job_id && data.job_id !== jobId) {
-                toolPollTimer = setTimeout(pollToolProgress, 400);
-                return;
-            }
-            updateToolProgress(data);
-            if (data.active && data.status === 'running') {
-                toolPollTimer = setTimeout(pollToolProgress, 400);
-                return;
-            }
-            toolRunning = false;
-            activeToolJobId = '';
-            setToolRunningUi(false);
-            let runBtn = document.getElementById('toolRunBtn');
-            runBtn.disabled = false;
-            runBtn.textContent = (activeToolSchema && activeToolSchema.ui && activeToolSchema.ui.action_label)
-                ? activeToolSchema.ui.action_label : 'تشغيل';
-            if (data.status === 'done') {
-                renderToolResult(data.result, 'success');
-            } else if (data.status === 'cancelled') {
-                renderToolResult(data.result, 'cancelled');
-            } else {
-                renderToolResultError(data.error || 'فشل التشغيل');
-            }
-            refreshBrowserAfterTool();
-        }).catch(function() {
-            if (!toolRunning || jobId !== activeToolJobId) return;
-            toolPollTimer = setTimeout(pollToolProgress, 700);
-        });
-    }
-
-    function cancelActiveTool() {
-        if (!toolRunning || !activeToolJobId) return;
+        toolLastSnapshot = {status: 'error', active: false, error: message, result: null};
+        if (toolPollTimer) { clearTimeout(toolPollTimer); toolPollTimer = null; }
+        setHeaderTasksState(false, 0);
         let abortBtn = document.getElementById('toolAbortBtn');
-        abortBtn.disabled = true;
-        document.getElementById('toolProgressCurrent').textContent = 'جاري إلغاء التشغيل…';
-        fetch('/api/tools/cancel', {
-            method: 'POST',
-            headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({job_id: activeToolJobId})
-        }).catch(function() {
-            abortBtn.disabled = false;
-        });
+        if (abortBtn) { abortBtn.style.display = 'none'; abortBtn.disabled = false; }
+        document.getElementById('toolOpsStatusPill').textContent = 'فشل';
+        let runBtn = document.getElementById('toolRunBtn');
+        if (runBtn) { runBtn.disabled = false; runBtn.textContent = toolActionLabel(); }
+        renderToolResultError(message);
     }
 
     function refreshBrowserAfterTool() {
-        if (!toolTarget) return;
-        if (toolTarget.mode === 'dest') {
-            let modal = document.getElementById('destBrowserModal');
-            if (modal && modal.style.display === 'flex') {
-                loadDestBrowser(document.getElementById('currentDestView').value);
-            }
-            return;
+        if (currentSourceRoot) {
+            let resumed = typeof resumeSearchAfterMutation === 'function' && resumeSearchAfterMutation();
+            if (!resumed) loadSubFolders(currentSourceRoot, document.getElementById('treeContainer'));
         }
-        if (typeof resumeSearchAfterMutation === 'function' && resumeSearchAfterMutation()) return;
-        if (currentSourceRoot) loadSubFolders(currentSourceRoot, document.getElementById('treeContainer'));
+        let modal = document.getElementById('destBrowserModal');
+        if (modal && modal.style.display === 'flex') {
+            let view = document.getElementById('currentDestView');
+            if (view && view.value) loadDestBrowser(view.value);
+        }
+    }
+
+    function checkActiveToolJob() {
+        fetch('/api/tool-progress', {cache: 'no-store'}).then(function(r) { return r.json(); }).then(function(data) {
+            if (!data || !data.job_id || data.status === 'idle') return;
+            toolLastSnapshot = data;
+            if (data.active && data.status === 'running') {
+                toolRunning = true;
+                activeToolJobId = data.job_id;
+                toolTarget = {path: data.root || '', name: '', mode: 'source'};
+                document.getElementById('toolOpsTarget').textContent = data.root || '';
+                let abortBtn = document.getElementById('toolAbortBtn');
+                abortBtn.style.display = 'inline-flex';
+                abortBtn.disabled = false;
+                if (data.tool_id) {
+                    fetch('/api/tools/' + encodeURIComponent(data.tool_id)).then(function(r) { return r.json(); }).then(function(schema) {
+                        if (!schema || !schema.id) return;
+                        if (data.job_id === activeToolJobId) activeToolSchema = schema;
+                        document.getElementById('toolOpsIcon').textContent = schema.icon || '🧰';
+                    }).catch(function() {});
+                }
+                updateToolProgressUi(data);
+                setHeaderTasksState(true, data.percent || 0);
+                bringModalToFront('toolOpsModal');
+                document.getElementById('toolOpsModal').style.display = 'flex';
+                toolPollTimer = setTimeout(pollToolProgress, 300);
+            }
+        }).catch(function() {});
     }
 
     window.onload = function() {
@@ -8022,6 +8125,7 @@ HTML_TEMPLATE = """
         restoreUiState();
         if (!searchScopePath) setSearchScope(currentSourceRoot, false);
         checkTransferStatus(); 
+        checkActiveToolJob();
         renderQueue();
         checkCacheStatus(currentSourceRoot);
         loadSearchHistory();
@@ -12541,6 +12645,7 @@ HTML_TEMPLATE = """
         if (front.id === 'settingsModal') { closeSettingsModal(); return; }
         if (front.id === 'toolModal') { closeToolModal(); return; }
         if (front.id === 'toolboxModal') { closeToolbox(); return; }
+        if (front.id === 'toolOpsModal') { minimizeToolOpsModal(); return; }
         front.style.display = 'none';
     });
 

@@ -63,6 +63,8 @@ class ToolboxTests(unittest.TestCase):
         keys = [field['key'] for field in schema['fields']]
         self.assertEqual(keys, ['bitrate', 'sample_rate', 'channels', 'quality',
                                 'speed', 'output_mode'])
+        self.assertTrue(all(field['type'] == 'select' for field in schema['fields']))
+        self.assertTrue(all(field.get('icon') for field in schema['fields']))
         coerced = sdmp3_tools.coerce_options(schema, {'bitrate': 32, 'speed': 1.5,
                                                       'channels': 1})
         self.assertEqual(coerced['bitrate'], 32)
@@ -146,6 +148,40 @@ class ToolboxTests(unittest.TestCase):
         self.assertTrue(os.path.isfile(target))
         self.assertFalse(os.path.exists(target + '.tmp.mp3'))
         self.assertLess(os.path.getsize(target), before)
+
+    def test_parallel_progress_counter_is_thread_safe(self):
+        root = os.path.join(self.tmp, 'parallel')
+        os.makedirs(root)
+        with open(os.path.join(self.tools_dir, 'parallel_runner.py'),
+                  'w', encoding='utf-8') as handle:
+            handle.write(
+                'import time\n'
+                'from concurrent.futures import ThreadPoolExecutor\n'
+                'def analyze(root): return {"ok": True}\n'
+                'def run(root, options, progress):\n'
+                '    progress.set_total(24)\n'
+                '    def work(i):\n'
+                '        time.sleep(0.01)\n'
+                '        progress.increment(1, current="item %d" % i)\n'
+                '    with ThreadPoolExecutor(max_workers=8) as pool:\n'
+                '        list(pool.map(work, range(24)))\n'
+                '    return {"done": 24}\n'
+            )
+        with open(os.path.join(self.tools_dir, 'parallel_runner.json'),
+                  'w', encoding='utf-8') as handle:
+            json.dump({
+                'name': 'Parallel Runner', 'icon': '🧪', 'description': 'test',
+                'category': 'Test', 'fields': [{'key': 'v', 'label': 'V',
+                                                'type': 'number', 'default': 1}],
+                'presets': {},
+            }, handle)
+        response = self.client.post('/api/tools/parallel_runner/run',
+                                    json={'path': root, 'options': {}})
+        self.assertEqual(response.status_code, 200, response.get_json())
+        snap = self._wait_job(response.get_json()['job_id'])
+        self.assertEqual(snap['status'], 'done', snap)
+        self.assertEqual((snap['completed'], snap['total'], snap['percent']),
+                         (24, 24, 100.0))
 
     def test_busy_runner_rejects_second_job(self):
         root = os.path.join(self.tmp, 'slow')
