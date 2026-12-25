@@ -54,9 +54,9 @@ class ToolboxTests(unittest.TestCase):
         tools = self.client.get('/api/tools').get_json()['tools']
         self.assertEqual([tool['id'] for tool in tools], ['audio_compressor'])
         tool = tools[0]
-        self.assertEqual(tool['name'], 'Batch MP3 Audio Compressor')
+        self.assertEqual(tool['name'], 'ضاغط ملفات MP3 الجماعي')
         self.assertEqual(tool['icon'], '🎵')
-        self.assertEqual(tool['category'], 'Audio')
+        self.assertEqual(tool['category'], 'صوتيات')
 
         schema = self.client.get('/api/tools/audio_compressor').get_json()
         self.assertEqual(schema['presets']['output_mode'], 'overwrite')
@@ -127,7 +127,7 @@ class ToolboxTests(unittest.TestCase):
         self.assertEqual(saved['presets']['bitrate'], 32)
         self.assertEqual(saved['presets']['speed'], 1.5)
         self.assertEqual(saved['presets']['output_mode'], 'comp')
-        self.assertEqual(saved['name'], 'Batch MP3 Audio Compressor')
+        self.assertEqual(saved['name'], 'ضاغط ملفات MP3 الجماعي')
 
     def test_safe_overwrite_replaces_atomically_and_removes_tmp(self):
         root = os.path.join(self.tmp, 'overwrite')
@@ -182,6 +182,57 @@ class ToolboxTests(unittest.TestCase):
         self.assertEqual(snap['status'], 'done', snap)
         self.assertEqual((snap['completed'], snap['total'], snap['percent']),
                          (24, 24, 100.0))
+
+    def test_active_item_progress_contributes_to_percent(self):
+        root = os.path.join(self.tmp, 'partial')
+        os.makedirs(root)
+        with open(os.path.join(self.tools_dir, 'partial_runner.py'),
+                  'w', encoding='utf-8') as handle:
+            handle.write(
+                'import time\n'
+                'def analyze(root): return {"ok": True}\n'
+                'def run(root, options, progress):\n'
+                '    progress.set_total(1)\n'
+                '    progress.item_progress("big", 0.4, current="big.mp3")\n'
+                '    time.sleep(0.35)\n'
+                '    progress.complete_item("big", current="big.mp3")\n'
+                '    return {"done": 1}\n'
+            )
+        with open(os.path.join(self.tools_dir, 'partial_runner.json'),
+                  'w', encoding='utf-8') as handle:
+            json.dump({
+                'name': 'Partial Runner', 'icon': '🧪', 'description': 'test',
+                'category': 'Test', 'fields': [{'key': 'v', 'label': 'V',
+                                                'type': 'number', 'default': 1}],
+                'presets': {},
+            }, handle)
+        response = self.client.post('/api/tools/partial_runner/run',
+                                    json={'path': root, 'options': {}})
+        self.assertEqual(response.status_code, 200, response.get_json())
+        job_id = response.get_json()['job_id']
+        seen_partial = False
+        deadline = time.time() + 5
+        while time.time() < deadline:
+            snap = self.client.get('/api/tool-progress').get_json()
+            if snap.get('job_id') == job_id and snap.get('active'):
+                if 10 <= float(snap.get('percent') or 0) < 100:
+                    seen_partial = True
+                    self.assertEqual(snap.get('completed'), 0)
+                    break
+            time.sleep(0.03)
+        snap = self._wait_job(job_id)
+        self.assertEqual(snap['status'], 'done', snap)
+        self.assertEqual((snap['completed'], snap['total'], snap['percent']),
+                         (1, 1, 100.0))
+        self.assertTrue(seen_partial, 'expected partial percent before completion')
+
+    def test_single_mp3_file_target(self):
+        target = os.path.join(self.tmp, 'واحد.mp3')
+        _make_mp3(target, 440)
+        response = self.client.post('/api/tools/audio_compressor/analyze',
+                                    json={'path': target})
+        self.assertEqual(response.status_code, 200, response.get_json())
+        self.assertEqual(response.get_json()['total_files'], 1)
 
     def test_busy_runner_rejects_second_job(self):
         root = os.path.join(self.tmp, 'slow')

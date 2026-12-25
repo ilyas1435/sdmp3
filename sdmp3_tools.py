@@ -314,12 +314,14 @@ def _load_module(tool_id, py_path):
 
 def _validate_root(root):
     if not isinstance(root, str) or not root.strip():
-        raise ToolError('لم يتم تحديد مجلد')
+        raise ToolError('لم يتم تحديد مجلد أو ملف')
     path = os.path.abspath(root.strip())
     if path == '/':
         raise ToolError('لا يمكن تشغيل الأدوات على جذر النظام')
-    if not os.path.isdir(path):
-        raise ToolError('المجلد غير موجود: {}'.format(root))
+    if not os.path.exists(path):
+        raise ToolError('المسار غير موجود: {}'.format(root))
+    if not (os.path.isdir(path) or os.path.isfile(path)):
+        raise ToolError('المسار ليس مجلداً أو ملفاً: {}'.format(root))
     return path
 
 
@@ -364,6 +366,7 @@ _STATE = {
     'status': 'idle',
     'completed': 0,
     'total': 0,
+    'partial': 0.0,
     'percent': 0,
     'current': '',
     'message': '',
@@ -413,19 +416,33 @@ class ToolProgress:
         self.lock = threading.Lock()
         self.completed = 0
         self.total = 0
+        self.items = {}
 
     def cancelled(self):
         return self._cancel_event.is_set()
+
+    def _partial_locked(self):
+        total = 0.0
+        for fraction in self.items.values():
+            try:
+                value = float(fraction)
+            except (TypeError, ValueError):
+                continue
+            if value > 0:
+                total += min(1.0, value)
+        return total
 
     def _publish(self, current=None, message=None):
         with self.lock:
             completed = self.completed
             total = self.total
+            partial = round(self._partial_locked(), 4)
         with _STATE_LOCK:
             if _STATE.get('job_id') != self.job_id:
                 return
             _STATE['completed'] = completed
             _STATE['total'] = total
+            _STATE['partial'] = partial
             if current is not None:
                 _STATE['current'] = str(current)
             if message is not None:
@@ -450,12 +467,40 @@ class ToolProgress:
             self.completed += int(amount)
         self._publish(current=current, message=message)
 
+    def item_progress(self, key, fraction, current=None, message=None):
+        """Report a 0..1 fraction for one in-flight item (used by parallel plugins)."""
+        key = str(key)
+        try:
+            value = max(0.0, min(1.0, float(fraction)))
+        except (TypeError, ValueError):
+            value = 0.0
+        with self.lock:
+            self.items[key] = value
+        self._publish(current=current, message=message)
+
+    def complete_item(self, key, current=None, message=None):
+        """Mark one tracked item finished and count it exactly once."""
+        key = str(key)
+        with self.lock:
+            self.completed += 1
+            self.items.pop(key, None)
+        self._publish(current=current, message=message)
+
+    def clear_item(self, key, current=None, message=None):
+        """Forget an in-flight item without counting it (e.g. cancelled)."""
+        key = str(key)
+        with self.lock:
+            self.items.pop(key, None)
+        self._publish(current=current, message=message)
+
 
 def _refresh_percent_locked():
     total = int(_STATE.get('total') or 0)
     completed = int(_STATE.get('completed') or 0)
     if total > 0:
-        _STATE['percent'] = round(min(100.0, (completed * 100.0) / total), 1)
+        partial = min(float(total), float(_STATE.get('partial') or 0))
+        effective = min(float(total), completed + partial)
+        _STATE['percent'] = round((effective * 100.0) / total, 1)
     else:
         _STATE['percent'] = 0
 
@@ -498,6 +543,7 @@ def start_tool_job(tool_id, root, options=None, tools_dir=None):
             'status': 'running',
             'completed': 0,
             'total': 0,
+            'partial': 0.0,
             'percent': 0,
             'current': '',
             'message': 'جاري بدء التشغيل…',
@@ -586,7 +632,7 @@ def reset_tool_state():
         _STATE.clear()
         _STATE.update({
             'active': False, 'job_id': '', 'tool_id': '', 'status': 'idle',
-            'completed': 0, 'total': 0, 'percent': 0, 'current': '',
+            'completed': 0, 'total': 0, 'partial': 0.0, 'percent': 0, 'current': '',
             'message': '', 'root': '', 'options': {}, 'result': None,
             'error': '', 'started': 0, 'finished': 0, 'elapsed': 0,
         })
@@ -599,9 +645,9 @@ def _self_test():
     summaries = list_tools()
     assert any(item['id'] == 'audio_compressor' for item in summaries), summaries
     schema = load_tool_schema('audio_compressor')
-    assert schema['name'] == 'Batch MP3 Audio Compressor'
+    assert schema['name'] == 'ضاغط ملفات MP3 الجماعي'
     assert schema['icon'] == '🎵'
-    assert schema['category'] == 'Audio'
+    assert schema['category'] == 'صوتيات'
     assert schema['presets']['bitrate'] in (16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128)
     coerced = coerce_options(schema, {'bitrate': 32, 'speed': 1.5, 'channels': 1})
     assert coerced['bitrate'] == 32 and coerced['speed'] == 1.5 and coerced['channels'] == 1
@@ -621,7 +667,7 @@ def _self_test():
             saved = json.load(fh)
         assert saved['presets']['bitrate'] == 48
         assert saved['presets']['speed'] == 1.25
-        assert saved['name'] == 'Batch MP3 Audio Compressor'
+        assert saved['name'] == 'ضاغط ملفات MP3 الجماعي'
 
         job_path = os.path.join(tools_copy, 'dummy_runner.py')
         job_json = os.path.join(tools_copy, 'dummy_runner.json')

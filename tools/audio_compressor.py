@@ -8,6 +8,7 @@ import json
 import os
 import shutil
 import subprocess
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
@@ -18,6 +19,8 @@ _SAMPLE_FIELDS = ('duration', 'bitrate', 'sample_rate', 'channels')
 
 
 def _collect_mp3(root):
+    if os.path.isfile(root):
+        return [root] if root.lower().endswith('.mp3') else []
     files = []
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames.sort(key=str.casefold)
@@ -85,6 +88,36 @@ def _probe(path, size=0):
     return info
 
 
+def _probe_duration(path):
+    """Fast duration lookup so ffmpeg progress can be expressed as a fraction."""
+    if not shutil.which(FFPROBE):
+        return 0.0
+    cmd = [
+        FFPROBE, '-v', 'error', '-show_entries', 'format=duration',
+        '-of', 'default=noprint_wrappers=1:nokey=1', path,
+    ]
+    try:
+        proc = subprocess.run(
+            cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL, text=True, encoding='utf-8',
+            errors='replace', timeout=30,
+        )
+        return _to_float((proc.stdout or '').strip())
+    except Exception:
+        return 0.0
+
+
+def _format_size(num):
+    value = max(0.0, float(num or 0))
+    if value < 1024:
+        return '{} بايت'.format(int(round(value)))
+    if value < 1048576:
+        return '{:.0f} ك.ب'.format(value / 1024.0)
+    if value < 1073741824:
+        return '{:.1f} م.ب'.format(value / 1048576.0)
+    return '{:.2f} ج.ب'.format(value / 1073741824.0)
+
+
 def analyze(root):
     """Return totals and one probe sample per subfolder (plus root)."""
     files = []
@@ -124,17 +157,18 @@ def analyze(root):
     total_duration = sum(info.get('duration', 0.0) for info in probes.values())
 
     root_abs = os.path.abspath(root)
+    base_dir = root_abs if os.path.isdir(root_abs) else (os.path.dirname(root_abs) or os.sep)
     first_by_folder = {}
     for path, _size in files:
         first_by_folder.setdefault(os.path.dirname(path), path)
 
     sample_folders = []
     if files:
-        sample_folders.append(root_abs)
-    subfolders = [folder for folder in first_by_folder if folder != root_abs]
+        sample_folders.append(base_dir)
+    subfolders = [folder for folder in first_by_folder if folder != base_dir]
     subfolders.sort(key=lambda folder: (
-        os.path.relpath(folder, root_abs).count(os.sep),
-        os.path.relpath(folder, root_abs).casefold(),
+        os.path.relpath(folder, base_dir).count(os.sep),
+        os.path.relpath(folder, base_dir).casefold(),
     ))
     sample_folders.extend(subfolders)
 
@@ -145,7 +179,7 @@ def analyze(root):
             sample_path = files[0][0]
         info = probes.get(sample_path) or {'bitrate': 0, 'sample_rate': 0,
                                            'channels': 0}
-        rel_folder = '' if folder == root_abs else os.path.relpath(folder, root_abs)
+        rel_folder = '' if folder == base_dir else os.path.relpath(folder, base_dir)
         samples.append({
             'folder': rel_folder,
             'file': os.path.basename(sample_path),
@@ -170,6 +204,7 @@ def analyze(root):
 def _build_command(src, tmp_path, settings):
     cmd = [
         FFMPEG, '-hide_banner', '-loglevel', 'error', '-nostdin', '-y',
+        '-progress', 'pipe:1', '-nostats',
         '-i', src, '-vn', '-map_metadata', '0',
         '-c:a', 'libmp3lame',
         '-b:a', '{}k'.format(settings['bitrate']),
@@ -194,17 +229,46 @@ def _compress_one(src, final, tmp_path, settings, progress):
     if progress.cancelled():
         return {'skipped': True, 'path': src}
     before = 0
+    key = src
+    basename = os.path.basename(src)
+    progress.item_progress(key, 0.0, current=basename)
     try:
         before = os.path.getsize(src)
         parent = os.path.dirname(final)
         if parent:
             os.makedirs(parent, exist_ok=True)
+        source_duration = _probe_duration(src)
+        output_duration = source_duration / settings['speed'] if source_duration > 0 else 0.0
         cmd = _build_command(src, tmp_path, settings)
         proc = subprocess.Popen(
-            cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+            cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
             stderr=subprocess.PIPE, text=True, encoding='utf-8', errors='replace',
         )
+        latest = {'out_time': 0.0}
+
+        def read_progress():
+            try:
+                for raw_line in proc.stdout:
+                    line = raw_line.strip()
+                    if line.startswith('out_time_us=') or line.startswith('out_time_ms='):
+                        try:
+                            seconds = float(line.split('=', 1)[1]) / 1000000.0
+                        except ValueError:
+                            continue
+                        if seconds > latest['out_time']:
+                            latest['out_time'] = seconds
+            except Exception:
+                pass
+            finally:
+                try:
+                    proc.stdout.close()
+                except Exception:
+                    pass
+
+        reader = threading.Thread(target=read_progress, daemon=True)
+        reader.start()
         cancelled = False
+        last_fraction = -1.0
         while proc.poll() is None:
             if progress.cancelled():
                 cancelled = True
@@ -215,7 +279,13 @@ def _compress_one(src, final, tmp_path, settings, progress):
                     proc.kill()
                     proc.wait()
                 break
+            if output_duration > 0:
+                fraction = min(0.995, max(0.0, latest['out_time'] / output_duration))
+                if fraction - last_fraction >= 0.015 or (fraction >= 0.995 and last_fraction < 0.995):
+                    last_fraction = fraction
+                    progress.item_progress(key, fraction, current=basename)
             time.sleep(0.12)
+        reader.join(timeout=1.0)
         stderr = ''
         if proc.stderr is not None:
             try:
@@ -224,6 +294,7 @@ def _compress_one(src, final, tmp_path, settings, progress):
                 proc.stderr.close()
         if cancelled:
             _safe_remove(tmp_path)
+            progress.clear_item(key, current=basename)
             return {'skipped': True, 'path': src}
         if proc.returncode != 0:
             lines = [line.strip() for line in stderr.splitlines() if line.strip()]
@@ -235,11 +306,11 @@ def _compress_one(src, final, tmp_path, settings, progress):
             raise RuntimeError('الناتج فارغ أو غير موجود')
         os.replace(tmp_path, final)
         after = os.path.getsize(final)
-        progress.increment(1, current=os.path.basename(src))
+        progress.complete_item(key, current=basename)
         return {'ok': True, 'path': src, 'before': before, 'after': after}
     except Exception as exc:
         _safe_remove(tmp_path)
-        progress.increment(1, current=os.path.basename(src))
+        progress.complete_item(key, current=basename)
         return {'ok': False, 'path': src, 'error': str(exc), 'before': before}
 
 
@@ -269,6 +340,7 @@ def run(root, options, progress):
         raise RuntimeError('ffmpeg غير مثبت — لا يمكن ضغط الصوت')
 
     root_abs = os.path.abspath(root)
+    is_single_file = os.path.isfile(root_abs)
     files = _collect_mp3(root_abs)
     total = len(files)
     progress.set_total(total)
@@ -277,12 +349,17 @@ def run(root, options, progress):
 
     output_root = ''
     if mode == 'comp':
-        cleaned = root_abs.rstrip(os.sep) or os.sep
-        base = os.path.basename(cleaned)
-        if not base:
-            raise ValueError('اسم المجلد غير صالح')
-        parent = os.path.dirname(cleaned) or os.sep
-        output_root = os.path.join(parent, base + '_comp')
+        if is_single_file:
+            stem = os.path.splitext(os.path.basename(root_abs))[0] or 'compressed'
+            parent = os.path.dirname(root_abs) or os.sep
+            output_root = os.path.join(parent, stem + '_comp')
+        else:
+            cleaned = root_abs.rstrip(os.sep) or os.sep
+            base = os.path.basename(cleaned)
+            if not base:
+                raise ValueError('اسم المجلد غير صالح')
+            parent = os.path.dirname(cleaned) or os.sep
+            output_root = os.path.join(parent, base + '_comp')
         os.makedirs(output_root, exist_ok=True)
 
     settings = {
@@ -306,7 +383,7 @@ def run(root, options, progress):
         for src in files:
             if progress.cancelled():
                 break
-            rel = os.path.relpath(src, root_abs)
+            rel = os.path.basename(src) if is_single_file else os.path.relpath(src, root_abs)
             final = os.path.join(output_root, rel) if mode == 'comp' else src
             tmp_path = final + '.tmp.mp3'
             futures[pool.submit(_compress_one, src, final, tmp_path,
@@ -339,6 +416,35 @@ def run(root, options, progress):
 
     saved_bytes = bytes_before - bytes_after
     saved_percent = round((saved_bytes * 100.0) / bytes_before, 2) if bytes_before else 0.0
+    cancelled_now = progress.cancelled()
+    if cancelled_now:
+        title = 'تم إلغاء الضغط'
+    elif failures:
+        title = 'تم الضغط — نجح {} وفشل {}'.format(succeeded, len(failures))
+    else:
+        title = 'تم ضغط {} ملف بنجاح'.format(succeeded)
+    summary_rows = []
+    if failures and not cancelled_now:
+        summary_rows.append({'label': 'النتيجة',
+                             'value': 'نجح {} • فشل {}'.format(succeeded, len(failures))})
+    elif cancelled_now:
+        summary_rows.append({'label': 'تمت المعالجة',
+                             'value': '{} من {}'.format(processed, total)})
+    if bytes_before > 0:
+        is_saving = saved_bytes >= 0
+        summary_rows.append({
+            'label': 'التوفير' if is_saving else 'الزيادة',
+            'value': '{} ({:.1f}%)'.format(_format_size(abs(saved_bytes)), abs(saved_percent)),
+        })
+    if output_root:
+        summary_rows.append({'label': 'مجلد الإخراج', 'value': output_root})
+    summary = {'title': title, 'rows': summary_rows}
+    if failures:
+        summary['note'] = 'فشل: ' + ' | '.join(
+            '{} — {}'.format(os.path.basename(item.get('path') or ''),
+                             item.get('error') or 'خطأ غير معروف')
+            for item in failures[:3]
+        )
     return {
         'root': root_abs,
         'mode': mode,
@@ -347,10 +453,11 @@ def run(root, options, progress):
         'processed': processed,
         'succeeded': succeeded,
         'failed': len(failures),
-        'cancelled': progress.cancelled(),
+        'cancelled': cancelled_now,
         'bytes_before': bytes_before,
         'bytes_after': bytes_after,
         'saved_bytes': saved_bytes,
         'saved_percent': saved_percent,
         'failed_details': failures[:100],
+        'summary': summary,
     }
