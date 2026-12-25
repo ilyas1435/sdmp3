@@ -21,6 +21,22 @@ def _make_mp3(path, frequency=440, seconds=2):
     ], check=True)
 
 
+def _make_audio(path, frequency=440, seconds=1):
+    subprocess.run([
+        'ffmpeg', '-hide_banner', '-loglevel', 'error', '-y',
+        '-f', 'lavfi', '-i', 'sine=frequency={}:duration={}'.format(frequency, seconds),
+        path,
+    ], check=True)
+
+
+def _probe_codec(path):
+    proc = subprocess.run([
+        'ffprobe', '-v', 'error', '-select_streams', 'a:0',
+        '-show_entries', 'stream=codec_name', '-of', 'default=nw=1:nk=1', path,
+    ], check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    return proc.stdout.strip()
+
+
 @unittest.skipUnless(shutil.which('ffmpeg') and shutil.which('ffprobe'),
                      'ffmpeg/ffprobe are required')
 class ToolboxTests(unittest.TestCase):
@@ -56,7 +72,7 @@ class ToolboxTests(unittest.TestCase):
         self.assertEqual([tool['id'] for tool in tools], ['audio_compressor'])
         tool = tools[0]
         self.assertEqual(tool['name'], 'ضاغط ملفات MP3 الجماعي')
-        self.assertEqual(tool['icon'], '🎵')
+        self.assertEqual(tool['icon'], 'ico-music')
         self.assertEqual(tool['category'], 'صوتيات')
 
         schema = self.client.get('/api/tools/audio_compressor').get_json()
@@ -76,7 +92,9 @@ class ToolboxTests(unittest.TestCase):
         self.assertEqual(keys, ['bitrate', 'sample_rate', 'channels', 'quality',
                                 'speed', 'output_mode'])
         self.assertTrue(all(field['type'] == 'select' for field in schema['fields']))
-        self.assertTrue(all(field.get('icon') for field in schema['fields']))
+        self.assertTrue(all(field.get('icon', '').startswith('ico-')
+                            for field in schema['fields']))
+        self.assertTrue(all(field.get('tone') for field in schema['fields']))
         coerced = sdmp3_tools.coerce_options(schema, {'bitrate': 32, 'speed': 1.5,
                                                       'channels': 1})
         self.assertEqual(coerced['bitrate'], 32)
@@ -371,6 +389,116 @@ class ToolboxTests(unittest.TestCase):
                                     json={'path': target})
         self.assertEqual(response.status_code, 200, response.get_json())
         self.assertEqual(response.get_json()['total_files'], 1)
+
+    def test_single_file_comp_writes_sibling_mp3_without_folder(self):
+        target = os.path.join(self.tmp, 'مفرد.mp3')
+        _make_mp3(target, 440)
+        with open(target, 'rb') as handle:
+            original = handle.read()
+        response = self.client.post('/api/tools/audio_compressor/run', json={
+            'path': target,
+            'options': {'bitrate': 64, 'output_mode': 'comp'},
+        })
+        self.assertEqual(response.status_code, 200, response.get_json())
+        snap = self._wait_job(response.get_json()['job_id'])
+        self.assertEqual(snap['status'], 'done', snap)
+        result = snap['result']
+        expected = os.path.join(self.tmp, 'مفرد_comp.mp3')
+        self.assertTrue(os.path.isfile(expected), expected)
+        self.assertFalse(os.path.isdir(os.path.join(self.tmp, 'مفرد_comp')))
+        self.assertEqual(result['output_file'], expected)
+        self.assertEqual(result['output_dir'], '')
+        self.assertEqual(_probe_codec(expected), 'mp3')
+        with open(target, 'rb') as handle:
+            self.assertEqual(handle.read(), original)
+        self.assertFalse(os.path.exists(target + '.tmp.mp3'))
+        self.assertFalse(os.path.exists(expected + '.tmp.mp3'))
+
+    def test_single_non_mp3_comp_creates_sibling_mp3_and_keeps_source(self):
+        target = os.path.join(self.tmp, 'تسجيل.wav')
+        _make_audio(target, 440)
+        response = self.client.post('/api/tools/audio_compressor/run', json={
+            'path': target,
+            'options': {'output_mode': 'comp'},
+        })
+        self.assertEqual(response.status_code, 200, response.get_json())
+        snap = self._wait_job(response.get_json()['job_id'])
+        self.assertEqual(snap['status'], 'done', snap)
+        expected = os.path.join(self.tmp, 'تسجيل_comp.mp3')
+        self.assertTrue(os.path.isfile(expected), expected)
+        self.assertFalse(os.path.isdir(os.path.join(self.tmp, 'تسجيل_comp')))
+        self.assertTrue(os.path.isfile(target))
+        self.assertEqual(_probe_codec(expected), 'mp3')
+        self.assertGreater(snap['result']['saved_bytes'], 0)
+
+    def test_non_mp3_overwrite_converts_to_mp3_and_keeps_original(self):
+        target = os.path.join(self.tmp, 'صوت.flac')
+        _make_audio(target, 550)
+        analyzed = self.client.post('/api/tools/audio_compressor/analyze',
+                                    json={'path': target})
+        self.assertEqual(analyzed.status_code, 200, analyzed.get_json())
+        data = analyzed.get_json()
+        self.assertEqual(data['total_files'], 1)
+        self.assertEqual(data['non_mp3_files'], 1)
+        self.assertEqual(data['mp3_files'], 0)
+        response = self.client.post('/api/tools/audio_compressor/run', json={
+            'path': target,
+            'options': {'output_mode': 'overwrite', 'bitrate': 64},
+        })
+        self.assertEqual(response.status_code, 200, response.get_json())
+        snap = self._wait_job(response.get_json()['job_id'])
+        self.assertEqual(snap['status'], 'done', snap)
+        expected = os.path.join(self.tmp, 'صوت.mp3')
+        self.assertTrue(os.path.isfile(expected), expected)
+        self.assertTrue(os.path.isfile(target))
+        self.assertEqual(_probe_codec(expected), 'mp3')
+        self.assertEqual(snap['result']['output_file'], expected)
+        self.assertGreater(snap['result']['saved_bytes'], 0)
+
+    def test_non_mp3_folder_comp_handles_name_collisions(self):
+        root = os.path.join(self.tmp, 'مختلط')
+        os.makedirs(root)
+        _make_audio(os.path.join(root, 'أصل.wav'), 440)
+        _make_audio(os.path.join(root, 'أصل.flac'), 550)
+        _make_mp3(os.path.join(root, 'أصلي.mp3'), 660)
+        response = self.client.post('/api/tools/audio_compressor/run', json={
+            'path': root,
+            'options': {'bitrate': 64, 'output_mode': 'comp'},
+        })
+        self.assertEqual(response.status_code, 200, response.get_json())
+        snap = self._wait_job(response.get_json()['job_id'])
+        self.assertEqual(snap['status'], 'done', snap)
+        out_root = root + '_comp'
+        for name in ('أصل.mp3', 'أصل_1.mp3', 'أصلي.mp3'):
+            target = os.path.join(out_root, name)
+            self.assertTrue(os.path.isfile(target), target)
+            self.assertEqual(_probe_codec(target), 'mp3')
+        self.assertFalse(any(name.endswith('.wav') or name.endswith('.flac')
+                             for name in os.listdir(out_root)))
+
+    def test_zip_with_non_mp3_converts_members_to_mp3(self):
+        source = os.path.join(self.tmp, 'zip_audio')
+        os.makedirs(source)
+        first = os.path.join(source, 'صوت.wav')
+        second = os.path.join(source, 'موسيقى.flac')
+        _make_audio(first, 440)
+        _make_audio(second, 550)
+        archive = os.path.join(self.tmp, 'أصوات.zip')
+        self._make_zip(archive, {'صوت.wav': first, 'فرع/موسيقى.flac': second})
+        response = self.client.post('/api/tools/audio_compressor/run', json={
+            'path': archive,
+            'options': {'bitrate': 64, 'output_mode': 'overwrite'},
+        })
+        self.assertEqual(response.status_code, 200, response.get_json())
+        snap = self._wait_job(response.get_json()['job_id'])
+        self.assertEqual(snap['status'], 'done', snap)
+        with zipfile.ZipFile(archive) as zf:
+            names = set(zf.namelist())
+            self.assertIn('صوت.mp3', names)
+            self.assertIn('فرع/موسيقى.mp3', names)
+            self.assertIn('صوت.wav', names)
+            self.assertGreater(zf.getinfo('صوت.mp3').file_size, 0)
+            self.assertGreater(zf.getinfo('فرع/موسيقى.mp3').file_size, 0)
 
     def test_busy_runner_rejects_second_job(self):
         root = os.path.join(self.tmp, 'slow')

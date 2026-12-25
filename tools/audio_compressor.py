@@ -1,7 +1,10 @@
-"""Batch MP3 Audio Compressor plugin for the sdmp3 Advanced Toolbox.
+"""Batch Audio -> MP3 Compressor plugin for the sdmp3 Advanced Toolbox.
 
 analyze(root)             pre-flight totals + one sample file specs per folder
 run(root, options, prog)  parallel ffmpeg transcode with safe atomic replace
+
+MP3 inputs can be safely overwritten in place. Other ffmpeg-decodable audio
+formats are converted to MP3 siblings, never overwritten with MP3 bytes.
 """
 
 import json
@@ -17,17 +20,44 @@ FFPROBE = 'ffprobe'
 
 _SAMPLE_FIELDS = ('duration', 'bitrate', 'sample_rate', 'channels')
 
+# Common ffmpeg-decodable audio containers. ZIP archives are handled one level
+# up by sdmp3_tools before the plugin sees an extracted folder.
+AUDIO_EXTENSIONS = frozenset({
+    '.mp3', '.mp2', '.mpga', '.wav', '.wave', '.m4a', '.m4b', '.aac',
+    '.flac', '.ogg', '.oga', '.opus', '.wma', '.aif', '.aiff', '.aifc',
+    '.amr', '.ac3', '.mka', '.ape', '.wv', '.caf', '.au', '.snd', '.dts',
+    '.3gp', '.3g2',
+})
 
-def _collect_mp3(root):
+
+def _is_audio_file(path):
+    return os.path.splitext(str(path))[1].lower() in AUDIO_EXTENSIONS
+
+
+def _is_mp3_file(path):
+    return str(path).lower().endswith('.mp3')
+
+
+def _collect_audio(root):
     if os.path.isfile(root):
-        return [root] if root.lower().endswith('.mp3') else []
+        return [root] if _is_audio_file(root) else []
     files = []
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames.sort(key=str.casefold)
         for name in sorted(filenames, key=str.casefold):
-            if name.lower().endswith('.mp3'):
+            if _is_audio_file(name):
                 files.append(os.path.join(dirpath, name))
     return files
+
+
+def _unique_output_path(candidate, claimed, avoid_existing=False):
+    base, ext = os.path.splitext(candidate)
+    attempt = candidate
+    index = 1
+    while attempt in claimed or (avoid_existing and os.path.exists(attempt)):
+        attempt = '{}_{}{}'.format(base, index, ext)
+        index += 1
+    return attempt
 
 
 def _to_float(value):
@@ -122,13 +152,16 @@ def analyze(root):
     """Return totals and one probe sample per subfolder (plus root)."""
     files = []
     total_size = 0
-    for path in _collect_mp3(root):
+    mp3_files = 0
+    for path in _collect_audio(root):
         try:
             size = os.path.getsize(path)
         except OSError:
             continue
         files.append((path, size))
         total_size += size
+        if _is_mp3_file(path):
+            mp3_files += 1
 
     has_ffprobe = bool(shutil.which(FFPROBE))
     probes = {}
@@ -191,6 +224,8 @@ def analyze(root):
     return {
         'root': root_abs,
         'total_files': len(files),
+        'mp3_files': mp3_files,
+        'non_mp3_files': len(files) - mp3_files,
         'total_size': total_size,
         'total_size_mb': round(total_size / 1048576.0, 2),
         'total_duration': round(total_duration, 2),
@@ -359,7 +394,7 @@ def _compress_one(src, final, tmp_path, settings, progress):
 
 
 def run(root, options, progress):
-    """Compress every MP3 under root; atomically replace or mirror into _comp."""
+    """Compress every supported audio file under root into MP3."""
     options = options if isinstance(options, dict) else {}
     bitrate = int(options.get('bitrate') or 0)
     sample_rate = int(options.get('sample_rate') or 0)
@@ -385,18 +420,19 @@ def run(root, options, progress):
 
     root_abs = os.path.abspath(root)
     is_single_file = os.path.isfile(root_abs)
-    files = _collect_mp3(root_abs)
+    files = _collect_audio(root_abs)
     total = len(files)
     progress.set_total(total)
     if total == 0:
-        raise RuntimeError('لا توجد ملفات MP3 داخل المجلد المحدد')
+        raise RuntimeError('لا توجد ملفات صوتية مدعومة داخل المجلد المحدد')
 
     output_root = ''
+    output_file = ''
     if mode == 'comp':
         if is_single_file:
             stem = os.path.splitext(os.path.basename(root_abs))[0] or 'compressed'
             parent = os.path.dirname(root_abs) or os.sep
-            output_root = os.path.join(parent, stem + '_comp')
+            output_file = os.path.join(parent, stem + '_comp.mp3')
         else:
             cleaned = root_abs.rstrip(os.sep) or os.sep
             base = os.path.basename(cleaned)
@@ -404,7 +440,44 @@ def run(root, options, progress):
                 raise ValueError('اسم المجلد غير صالح')
             parent = os.path.dirname(cleaned) or os.sep
             output_root = os.path.join(parent, base + '_comp')
-        os.makedirs(output_root, exist_ok=True)
+            os.makedirs(output_root, exist_ok=True)
+
+    # Build the destination plan before starting ffmpeg. Native MP3 targets win
+    # their own names; converted non-MP3 files claim sibling .mp3 names and get
+    # a numeric suffix only when that would collide.
+    plans = []
+    claimed = set()
+    if mode == 'overwrite':
+        for src in files:
+            if _is_mp3_file(src):
+                claimed.add(src)
+        for src in files:
+            if _is_mp3_file(src):
+                final = src
+            else:
+                candidate = os.path.splitext(src)[0] + '.mp3'
+                final = _unique_output_path(candidate, claimed, avoid_existing=True)
+                claimed.add(final)
+            plans.append((src, final))
+        if is_single_file and plans[0][1] != root_abs:
+            output_file = plans[0][1]
+    else:
+        if is_single_file:
+            plans.append((root_abs, output_file))
+        else:
+            for src in files:
+                if _is_mp3_file(src):
+                    claimed.add(os.path.relpath(src, root_abs))
+            for src in files:
+                rel = os.path.relpath(src, root_abs)
+                if _is_mp3_file(src):
+                    final = os.path.join(output_root, rel)
+                else:
+                    candidate = os.path.join(output_root,
+                                             os.path.splitext(rel)[0] + '.mp3')
+                    final = _unique_output_path(candidate, claimed)
+                    claimed.add(final)
+                plans.append((src, final))
 
     settings = {
         'bitrate': bitrate,
@@ -424,11 +497,9 @@ def run(root, options, progress):
     with ThreadPoolExecutor(max_workers=workers,
                             thread_name_prefix='mp3-compress') as pool:
         futures = {}
-        for src in files:
+        for src, final in plans:
             if progress.cancelled():
                 break
-            rel = os.path.basename(src) if is_single_file else os.path.relpath(src, root_abs)
-            final = os.path.join(output_root, rel) if mode == 'comp' else src
             tmp_path = final + '.tmp.mp3'
             futures[pool.submit(_compress_one, src, final, tmp_path,
                                 settings, progress)] = src
@@ -482,6 +553,8 @@ def run(root, options, progress):
         })
     if output_root:
         summary_rows.append({'label': 'مجلد الإخراج', 'value': output_root})
+    elif output_file:
+        summary_rows.append({'label': 'ملف الإخراج', 'value': output_file})
     summary = {'title': title, 'rows': summary_rows}
     if failures:
         summary['note'] = 'فشل: ' + ' | '.join(
@@ -493,6 +566,7 @@ def run(root, options, progress):
         'root': root_abs,
         'mode': mode,
         'output_dir': output_root,
+        'output_file': output_file,
         'total': total,
         'processed': processed,
         'succeeded': succeeded,

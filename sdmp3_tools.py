@@ -151,6 +151,8 @@ def _normalize_field(raw, index):
         field['help'] = str(raw['help'])
     if raw.get('icon'):
         field['icon'] = str(raw['icon'])
+    if raw.get('tone') in ('accent', 'sand', 'sdcard', 'usb', 'card'):
+        field['tone'] = raw['tone']
     if raw.get('unit'):
         field['unit'] = str(raw['unit'])
     if ftype == 'select':
@@ -865,7 +867,9 @@ def _self_test():
     assert any(item['id'] == 'audio_compressor' for item in summaries), summaries
     schema = load_tool_schema('audio_compressor')
     assert schema['name'] == 'ضاغط ملفات MP3 الجماعي'
-    assert schema['icon'] == '🎵'
+    assert schema['icon'] == 'ico-music'
+    assert all(str(field.get('icon', '')).startswith('ico-') for field in schema['fields'])
+    assert all(field.get('tone') for field in schema['fields'])
     assert schema['category'] == 'صوتيات'
     assert schema['presets']['bitrate'] == 0
     assert schema['presets']['sample_rate'] == 0

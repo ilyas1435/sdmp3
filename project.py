@@ -4382,13 +4382,18 @@ HTML_TEMPLATE = """
         .modal-content.modal-toolops { max-width: 540px; height:auto; max-height:min(86dvh, 680px); }
         .tool-ops-body { padding-top: 4px; }
         .tool-ops-list { display:flex; flex-direction:column; gap:10px; }
-        .tool-ops-card { background:var(--surface-field); border:1px solid var(--field-line); border-radius:12px; padding:12px 13px; }
+        .tool-ops-card { background:var(--surface-field); border:1px solid var(--field-line); border-radius:14px; padding:13px 14px; transition:border-color .15s ease; }
         .tool-ops-card.is-running { border-color:var(--accent); }
         .tool-ops-card.is-done { border-color:var(--ok-line); }
         .tool-ops-card.is-warn { border-color:var(--warning-line); }
         .tool-ops-card.is-error { border-color:var(--danger); }
-        .tool-ops-card-head { display:flex; align-items:flex-start; gap:9px; }
-        .tool-ops-card-icon { font-size:calc(22px * var(--font-scale)); line-height:1.2; flex:0 0 auto; }
+        .tool-ops-card-head { display:flex; align-items:center; gap:10px; }
+        .tool-ops-card-icon { width:40px; height:40px; display:flex; align-items:center; justify-content:center; border-radius:11px; background:var(--accent-soft); border:1px solid var(--accent-line); color:var(--accent-text); flex:0 0 auto; }
+        .tool-ops-card-icon svg { width:22px; height:22px; }
+        .tool-ops-card-icon { font-size:calc(22px * var(--font-scale)); }
+        .tool-ops-card.is-done .tool-ops-card-icon { background:var(--ok-soft); border-color:var(--ok-line); color:var(--success); }
+        .tool-ops-card.is-warn .tool-ops-card-icon { background:var(--warning-soft); border-color:var(--warning-line); color:var(--warning); }
+        .tool-ops-card.is-error .tool-ops-card-icon { background:var(--danger-soft); border-color:var(--danger-line); color:var(--danger-ink); }
         .tool-ops-card-titles { flex:1 1 auto; min-width:0; }
         .tool-ops-card-title { margin:0; font-size:calc(14.5px * var(--font-scale)); font-weight:600; color:var(--text); line-height:1.45; }
         .tool-ops-target { margin-top:2px; color:var(--text-muted); font-size:calc(11px * var(--font-scale)); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; direction:ltr; text-align:start; }
@@ -4399,7 +4404,7 @@ HTML_TEMPLATE = """
         .tool-ops-card.is-error .tool-ops-status { color:var(--danger-ink); border-color:var(--danger); background:var(--danger-soft); }
         .tool-ops-card.is-warn .tool-ops-status { color:var(--warning); border-color:var(--warning-line); background:var(--warning-soft); }
         .tool-ops-dismiss { color:var(--success); border-color:var(--ok-line); background:var(--ok-soft); }
-        .tool-ops-card-body { margin-top:8px; }
+        .tool-ops-card-body { margin-top:9px; }
         .tool-ops-card .tool-progress-head { font-size:calc(12px * var(--font-scale)); }
         .tool-ops-card .tool-progress-track { margin:8px 0 6px; }
         .tool-target-line { display:flex; align-items:center; gap:7px; margin:9px 0; padding:9px 11px; border:1px solid var(--field-line); border-radius:10px; background:var(--surface-field); color:var(--text-muted); font-size:calc(12.5px * var(--font-scale)); flex-shrink:0; }
@@ -4409,16 +4414,19 @@ HTML_TEMPLATE = """
         .tool-search-wrap input { width:100%; box-sizing:border-box; margin:0; min-height:44px; padding:10px 13px; font-size:calc(14px * var(--font-scale)); border:1px solid var(--border); border-radius:11px; background:var(--surface-field); color:var(--text); outline:none; }
         .tool-search-wrap input:focus { border-color:var(--accent); box-shadow:0 0 0 3px var(--accent-soft); }
         .tool-cards { display:flex; flex-direction:column; gap:9px; padding:2px; }
-        .tool-card { display:flex; align-items:flex-start; gap:12px; width:100%; text-align:start; padding:13px 14px; border-radius:12px; border:1px solid var(--field-line); background:var(--surface-field); color:var(--text); cursor:pointer; font-family:inherit; transition:border-color .15s, background-color .15s; }
-        .tool-card:hover, .tool-card:focus-visible { border-color:var(--accent); background:var(--accent-soft); outline:none; }
-        .tool-card-icon { font-size:calc(28px * var(--font-scale)); line-height:1; flex:0 0 auto; width:44px; height:44px; display:flex; align-items:center; justify-content:center; border-radius:11px; background:var(--surface-card-2); border:1px solid var(--field-line); }
+        .tool-card { display:flex; align-items:flex-start; gap:12px; width:100%; text-align:start; padding:13px 14px; border-radius:13px; border:1px solid var(--field-line); background:var(--surface-field); color:var(--text); cursor:pointer; font-family:inherit; transition:border-color .15s, background-color .15s; }
+        .tool-card:hover, .tool-card:focus-visible { border-color:var(--accent-line); background:var(--accent-soft); outline:none; }
+        .tool-card-icon { flex:0 0 auto; width:46px; height:46px; display:flex; align-items:center; justify-content:center; border-radius:12px; background:var(--accent-soft); border:1px solid var(--accent-line); color:var(--accent-text); }
+        .tool-card-icon svg { width:25px; height:25px; }
+        .tool-card-icon { font-size:calc(24px * var(--font-scale)); }
         .tool-card-main { flex:1 1 auto; min-width:0; display:block; }
         .tool-card-head { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
         .tool-card-title { font-size:calc(15.5px * var(--font-scale)); font-weight:600; color:var(--text); }
         .tool-card-cat { font-size:calc(11px * var(--font-scale)); color:var(--accent-text); background:var(--accent-soft); border:1px solid var(--accent-line); border-radius:999px; padding:2px 8px; line-height:1.45; white-space:nowrap; }
         .tool-card-desc { display:block; margin-top:4px; font-size:calc(12.5px * var(--font-scale)); color:var(--text-muted); line-height:1.6; }
         .tool-empty { padding:20px 8px; text-align:center; color:var(--text-muted); font-size:calc(13.5px * var(--font-scale)); }
-        .tool-modal-icon { font-size:calc(28px * var(--font-scale)); width:46px; height:46px; display:flex; align-items:center; justify-content:center; border-radius:12px; background:var(--accent-soft); border:1px solid var(--accent-line); flex:0 0 auto; }
+        .tool-modal-icon { width:46px; height:46px; display:flex; align-items:center; justify-content:center; border-radius:12px; background:var(--accent-soft); border:1px solid var(--accent-line); color:var(--accent-text); flex:0 0 auto; }
+        .tool-modal-icon svg { width:25px; height:25px; }
         .tool-modal-titles { flex:1 1 auto; min-width:0; }
         .tool-modal-titles h2 { margin:0; font-size:calc(17px * var(--font-scale)); line-height:1.4; }
         .tool-modal-titles .pill { margin-top:4px; display:inline-block; padding:3px 9px; font-size:calc(11px * var(--font-scale)); }
@@ -4429,22 +4437,32 @@ HTML_TEMPLATE = """
         .tool-analysis-line b { color:var(--accent-text); font-weight:600; }
         .tool-warning { color:var(--warning); font-size:calc(11.5px * var(--font-scale)); line-height:1.6; margin-top:6px; }
         .tool-form { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:9px; }
-        .tool-field { background:var(--surface-field); border:1px solid var(--field-line); border-radius:10px; padding:9px 10px; min-width:0; }
-        .tool-field-label { display:flex; align-items:center; gap:6px; margin:0 0 6px; color:var(--text); font-weight:600; font-size:calc(12.5px * var(--font-scale)); line-height:1.4; min-width:0; }
-        .tool-field-icon { font-size:calc(15px * var(--font-scale)); line-height:1; flex:0 0 auto; }
+        .tool-field { --field-accent:var(--accent); --field-accent-soft:var(--accent-soft); --field-accent-line:var(--accent-line); position:relative; background:var(--surface-field); border:1px solid var(--field-line); border-radius:12px; padding:10px 11px 11px; min-width:0; transition:border-color .15s ease, box-shadow .15s ease; }
+        .tool-field.tone-usb { --field-accent:var(--kind-usb-ink); --field-accent-soft:var(--kind-usb-soft); --field-accent-line:var(--kind-usb-line); }
+        .tool-field.tone-sdcard { --field-accent:var(--kind-sdcard-ink); --field-accent-soft:var(--kind-sdcard-soft); --field-accent-line:var(--kind-sdcard-line); }
+        .tool-field.tone-sand { --field-accent:var(--kind-internal-ink); --field-accent-soft:var(--kind-internal-soft); --field-accent-line:var(--kind-internal-line); }
+        .tool-field.tone-card { --field-accent:var(--kind-card-ink); --field-accent-soft:var(--kind-card-soft); --field-accent-line:var(--kind-card-line); }
+        .tool-field:focus-within { border-color:var(--field-accent-line); box-shadow:0 0 0 2px var(--field-accent-soft); }
+        .tool-field-label { display:flex; align-items:center; gap:7px; margin:0 0 8px; color:var(--text); font-weight:600; font-size:calc(12.5px * var(--font-scale)); line-height:1.4; min-width:0; }
+        .tool-field-icon { width:24px; height:24px; display:flex; align-items:center; justify-content:center; border-radius:7px; background:var(--field-accent-soft); border:1px solid var(--field-accent-line); color:var(--field-accent); flex:0 0 auto; }
+        .tool-field-icon svg { width:15px; height:15px; }
         .tool-field-text { min-width:0; white-space:normal; overflow-wrap:anywhere; line-height:1.3; }
         .tool-field-value { margin-inline-start:auto; color:var(--accent-text); font-family:var(--num-font); font-size:calc(11.5px * var(--font-scale)); white-space:nowrap; direction:ltr; }
-        .tool-field select, .tool-field input[type="text"], .tool-field input[type="number"] { width:100%; box-sizing:border-box; margin:0; min-height:42px; padding:8px 10px; font-family:inherit; font-size:calc(13px * var(--font-scale)); border:1px solid var(--field-line); border-radius:8px; background:var(--surface-card-2); color:var(--text); outline:none; }
-        .tool-field select:focus, .tool-field input:focus, .tool-field textarea:focus { border-color:var(--accent); box-shadow:0 0 0 2px var(--accent-soft); }
+        .tool-field select, .tool-field input[type="text"], .tool-field input[type="number"] { width:100%; box-sizing:border-box; margin:0; min-height:42px; padding:8px 10px; font-family:inherit; font-size:calc(13px * var(--font-scale)); border:1px solid var(--field-line); border-radius:9px; background:var(--surface-card-2); color:var(--text); outline:none; transition:border-color .15s ease; }
+        .tool-field select:focus, .tool-field input:focus, .tool-field textarea:focus { border-color:var(--field-accent-line); box-shadow:0 0 0 2px var(--field-accent-soft); }
         .tool-field select:disabled { opacity:.6; }
-        .tool-field textarea { width:100%; box-sizing:border-box; margin:0; min-height:78px; padding:8px 10px; font-family:inherit; font-size:calc(13px * var(--font-scale)); border:1px solid var(--field-line); border-radius:8px; background:var(--surface-card-2); color:var(--text); }
-        .tool-field input[type="range"] { width:100%; margin:0; accent-color:var(--accent); }
+        .tool-field textarea { width:100%; box-sizing:border-box; margin:0; min-height:78px; padding:8px 10px; font-family:inherit; font-size:calc(13px * var(--font-scale)); border:1px solid var(--field-line); border-radius:9px; background:var(--surface-card-2); color:var(--text); }
+        .tool-field input[type="range"] { width:100%; margin:0; accent-color:var(--field-accent); }
         .tool-field-help { display:none; }
         .tool-switch { display:flex; align-items:center; gap:8px; margin:0; color:var(--text); font-weight:500; font-size:calc(13px * var(--font-scale)); }
         .tool-field.is-wide { grid-column:1 / -1; }
-        .tool-estimator { display:flex; align-items:center; margin-top:10px; padding:10px 12px; border-radius:10px; border:1px solid var(--ok-line); background:var(--ok-soft); color:var(--success); font-size:calc(13px * var(--font-scale)); font-weight:600; line-height:1.55; white-space:nowrap; overflow-x:auto; scrollbar-width:none; }
+        .tool-estimator { display:flex; align-items:center; gap:8px; margin-top:10px; padding:10px 12px; border-radius:11px; border:1px solid var(--ok-line); background:var(--ok-soft); color:var(--success); font-size:calc(13px * var(--font-scale)); font-weight:600; line-height:1.55; white-space:nowrap; overflow-x:auto; scrollbar-width:none; }
         .tool-estimator::-webkit-scrollbar { display:none; }
+        .tool-estimator-icon { width:22px; height:22px; display:flex; align-items:center; justify-content:center; border-radius:7px; background:var(--surface-card-2); color:inherit; flex:0 0 auto; }
+        .tool-estimator-icon svg { width:16px; height:16px; }
+        .tool-estimator-text { min-width:0; }
         .tool-estimator.is-over { border-color:var(--warning-line); background:var(--warning-soft); color:var(--warning); }
+        .tool-estimator.is-neutral { border-color:var(--field-line); background:var(--surface-card-2); color:var(--text-muted); }
         .tool-progress-head { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; color:var(--text); font-size:calc(13.5px * var(--font-scale)); font-weight:600; }
         .tool-progress-head .num { color:var(--accent-text); }
         .tool-progress-track { height:9px; border-radius:999px; background:var(--bar-line); overflow:hidden; margin:10px 0 8px; }
@@ -4452,17 +4470,38 @@ HTML_TEMPLATE = """
         .tool-progress-current { min-height:1.5em; color:var(--text-muted); font-size:calc(11.5px * var(--font-scale)); direction:rtl; overflow-wrap:anywhere; }
         .tool-result { margin-top:10px; padding-top:10px; border-top:1px solid var(--field-line); font-size:calc(12.5px * var(--font-scale)); line-height:1.65; color:var(--text-muted); }
         .tool-result:empty { display:none; }
-        .tool-result-title { font-weight:600; color:var(--text); margin-bottom:6px; font-size:calc(13.5px * var(--font-scale)); }
+        .tool-result-title { display:flex; align-items:center; gap:7px; font-weight:600; color:var(--text); margin-bottom:7px; font-size:calc(13.5px * var(--font-scale)); }
+        .tool-result-title svg { width:17px; height:17px; flex:0 0 auto; }
         .tool-result.is-success .tool-result-title { color:var(--success); }
         .tool-result.is-error .tool-result-title { color:var(--danger-ink); }
         .tool-result.is-warn .tool-result-title { color:var(--warning); }
-        .tool-result-rows { display:flex; flex-direction:column; gap:4px; }
-        .tool-result-row { display:flex; gap:8px; justify-content:space-between; align-items:baseline; }
+        .tool-result-hero { display:flex; align-items:center; gap:12px; padding:13px 14px; margin:0 0 11px; border-radius:14px; border:1px solid var(--ok-line); background:var(--ok-soft); }
+        .tool-result-hero.is-increase { border-color:var(--warning-line); background:var(--warning-soft); }
+        .tool-result-hero.is-neutral { border-color:var(--field-line); background:var(--surface-card-2); }
+        .tool-result-hero-icon { width:46px; height:46px; border-radius:12px; display:flex; align-items:center; justify-content:center; flex:0 0 auto; background:var(--success-fill); color:var(--on-fill); }
+        .tool-result-hero-icon svg { width:25px; height:25px; }
+        .tool-result-hero.is-increase .tool-result-hero-icon { background:var(--sand-fill); color:var(--accent-ink); }
+        .tool-result-hero.is-neutral .tool-result-hero-icon { background:var(--surface-field); border:1px solid var(--field-line); color:var(--text-muted); }
+        .tool-result-hero-main { flex:1 1 auto; min-width:0; }
+        .tool-result-hero-kicker { color:var(--text-muted); font-size:calc(11.5px * var(--font-scale)); line-height:1.4; }
+        .tool-result-hero.is-increase .tool-result-hero-kicker, .tool-result-hero.is-neutral .tool-result-hero-kicker { color:var(--text-muted); }
+        .tool-result-hero-value { margin-top:2px; color:var(--text); font-size:calc(24px * var(--font-scale)); font-weight:800; line-height:1.25; }
+        .tool-result-hero.is-savings .tool-result-hero-value { color:var(--success); }
+        .tool-result-hero.is-increase .tool-result-hero-value { color:var(--warning); }
+        .tool-result-hero-sub { margin-top:3px; color:var(--text-muted); font-size:calc(11.5px * var(--font-scale)); line-height:1.5; }
+        .tool-result-hero-badge { flex:0 0 auto; align-self:flex-start; padding:4px 9px; border-radius:999px; border:1px solid var(--field-line); background:var(--surface-field); color:var(--text); font-size:calc(12px * var(--font-scale)); font-weight:700; }
+        .tool-result-rows { display:flex; flex-direction:column; gap:3px; }
+        .tool-result-row { display:flex; gap:8px; justify-content:space-between; align-items:baseline; padding:4px 0; border-bottom:1px solid var(--field-line); }
+        .tool-result-row:last-child { border-bottom:0; }
         .tool-result-row .tool-result-val { color:var(--text); font-family:var(--num-font); direction:ltr; text-align:end; overflow-wrap:anywhere; }
         @media (max-width: 400px) {
-            .tool-field { padding:7px; }
-            .tool-field-label { font-size:calc(11px * var(--font-scale)); gap:4px; }
+            .tool-field { padding:8px 8px 9px; }
+            .tool-field-label { font-size:calc(11px * var(--font-scale)); gap:5px; }
+            .tool-field-icon { width:22px; height:22px; }
             .tool-field select { padding:7px 6px; font-size:calc(12px * var(--font-scale)); }
+            .tool-result-hero { padding:11px 11px; gap:9px; }
+            .tool-result-hero-icon { width:40px; height:40px; }
+            .tool-result-hero-value { font-size:calc(21px * var(--font-scale)); }
         }
 
         @media (prefers-reduced-motion: reduce) {
@@ -4507,6 +4546,14 @@ HTML_TEMPLATE = """
     <symbol id="ico-sound" viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9z"></path><path d="M16 9a4 4 0 0 1 0 6"></path><path d="M18.5 6.5a8 8 0 0 1 0 11"></path></symbol>
     <symbol id="ico-shield" viewBox="0 0 24 24"><path d="M12 3l7 3v6c0 4-3 7.5-7 9-4-1.5-7-5-7-9V6z"></path><polyline points="9 12 11.2 14.2 15.2 10"></polyline></symbol>
     <symbol id="ico-music" viewBox="0 0 24 24"><path d="M9 18V6l10-2v12"></path><circle cx="6.5" cy="18" r="2.5"></circle><circle cx="16.5" cy="16" r="2.5"></circle></symbol>
+    <symbol id="ico-meter" viewBox="0 0 24 24"><line x1="5" y1="4" x2="5" y2="20"></line><line x1="12" y1="4" x2="12" y2="20"></line><line x1="19" y1="4" x2="19" y2="20"></line><circle cx="5" cy="9" r="2"></circle><circle cx="12" cy="15" r="2"></circle><circle cx="19" cy="8" r="2"></circle></symbol>
+    <symbol id="ico-waveform" viewBox="0 0 24 24"><path d="M3 12h2l2-6 4 12 4-9 3 3h3"></path></symbol>
+    <symbol id="ico-headphones" viewBox="0 0 24 24"><path d="M4 14v-2a8 8 0 0 1 16 0v2"></path><rect x="2.5" y="13" width="4.5" height="7" rx="2"></rect><rect x="17" y="13" width="4.5" height="7" rx="2"></rect></symbol>
+    <symbol id="ico-sparkles" viewBox="0 0 24 24"><path d="M11 3l1.7 4.6L17 9.3l-4.3 1.7L11 15.6 9.3 11 5 9.3l4.3-1.7z"></path><path d="M18.5 14l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"></path></symbol>
+    <symbol id="ico-output" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"></rect><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"></path></symbol>
+    <symbol id="ico-trend-down" viewBox="0 0 24 24"><polyline points="3 7 9 13 13 9 21 17"></polyline><polyline points="21 11 21 17 15 17"></polyline></symbol>
+    <symbol id="ico-trend-up" viewBox="0 0 24 24"><polyline points="3 17 9 11 13 15 21 7"></polyline><polyline points="15 7 21 7 21 13"></polyline></symbol>
+    <symbol id="ico-equal" viewBox="0 0 24 24"><line x1="5" y1="9" x2="19" y2="9"></line><line x1="5" y1="15" x2="19" y2="15"></line></symbol>
     <symbol id="ico-palette" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18h1.2a2 2 0 0 0 1.5-3.3 1.8 1.8 0 0 1 1.4-3h1.1A3.8 3.8 0 0 0 21 10.9C21 6.5 17 3 12 3z"></path><circle cx="7.5" cy="11" r=".8"></circle><circle cx="10" cy="7.5" r=".8"></circle><circle cx="15" cy="7.5" r=".8"></circle></symbol>
     <symbol id="ico-image" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"></rect><circle cx="8.5" cy="9" r="1.5"></circle><path d="m21 15-5-5L5 20"></path></symbol>
     <symbol id="ico-type" viewBox="0 0 24 24"><path d="M4 7V4h16v3"></path><path d="M9 20h6"></path><path d="M12 4v16"></path></symbol>
@@ -5435,7 +5482,7 @@ HTML_TEMPLATE = """
 <div class="modal" id="toolModal" onclick="closeToolBackdrop(event)">
     <div class="modal-content modal-tool">
         <div class="modal-head-row">
-            <span class="tool-modal-icon" id="toolModalIcon">🧰</span>
+            <span class="tool-modal-icon" id="toolModalIcon" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24"><use href="#ico-toolbox"></use></svg></span>
             <div class="tool-modal-titles">
                 <h2 id="toolModalName">الأداة</h2>
                 <span class="pill" id="toolModalCategory"></span>
@@ -5463,7 +5510,7 @@ HTML_TEMPLATE = """
 <div class="modal" id="toolOpsModal" onclick="closeToolOpsBackdrop(event)">
     <div class="modal-content modal-toolops">
         <div class="modal-head-row">
-            <span class="tool-modal-icon">🧰</span>
+            <span class="tool-modal-icon" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24"><use href="#ico-toolbox"></use></svg></span>
             <div class="tool-modal-titles">
                 <h2>المهام النشطة</h2>
             </div>
@@ -7501,6 +7548,19 @@ HTML_TEMPLATE = """
         if (event.target === document.getElementById('toolboxModal')) closeToolbox();
     }
 
+    function applyToolIcon(element, icon, fallback) {
+        if (!element) return;
+        element.innerHTML = '';
+        let value = String(icon || '');
+        if (/^ico-[a-z0-9-]+$/.test(value)) {
+            element.innerHTML = spriteIcon(value);
+        } else if (value) {
+            element.textContent = value;
+        } else {
+            element.innerHTML = spriteIcon(fallback || 'ico-toolbox');
+        }
+    }
+
     function renderToolboxCards() {
         let cards = document.getElementById('toolboxCards');
         if (!cards) return;
@@ -7525,7 +7585,8 @@ HTML_TEMPLATE = """
             card.setAttribute('data-tool-id', tool.id);
             let icon = document.createElement('span');
             icon.className = 'tool-card-icon';
-            icon.textContent = tool.icon || '🧰';
+            icon.setAttribute('aria-hidden', 'true');
+            applyToolIcon(icon, tool.icon, 'ico-toolbox');
             let main = document.createElement('span');
             main.className = 'tool-card-main';
             let head = document.createElement('span');
@@ -7556,7 +7617,7 @@ HTML_TEMPLATE = """
     }
 
     function renderToolHeader(schema) {
-        document.getElementById('toolModalIcon').textContent = schema.icon || '🧰';
+        applyToolIcon(document.getElementById('toolModalIcon'), schema.icon, 'ico-toolbox');
         document.getElementById('toolModalName').textContent = schema.name || schema.id || '';
         let cat = document.getElementById('toolModalCategory');
         cat.textContent = schema.category || '';
@@ -7578,7 +7639,7 @@ HTML_TEMPLATE = """
         let presets = schema.presets || {};
         (schema.fields || []).forEach(function(field) {
             let wrap = document.createElement('div');
-            wrap.className = 'tool-field';
+            wrap.className = 'tool-field' + (field.tone ? ' tone-' + field.tone : '');
             if (field.type === 'textarea' || field.type === 'range') wrap.classList.add('is-wide');
             if (field.help) wrap.title = field.help;
             let value = presets[field.key] !== undefined ? presets[field.key] : field.default;
@@ -7589,7 +7650,7 @@ HTML_TEMPLATE = """
                 let iconEl = document.createElement('span');
                 iconEl.className = 'tool-field-icon';
                 iconEl.setAttribute('aria-hidden', 'true');
-                iconEl.textContent = field.icon;
+                applyToolIcon(iconEl, field.icon, 'ico-toolbox');
                 label.appendChild(iconEl);
             }
             let labelText = document.createElement('span');
@@ -7772,6 +7833,45 @@ HTML_TEMPLATE = """
         return (value / 1073741824).toFixed(2) + ' ج.ب';
     }
 
+    function nearestToolBitrate(bitrate, sampleRate) {
+        let valid;
+        if (sampleRate && sampleRate < 16000) {
+            valid = [8, 16, 24, 32, 40, 48, 56, 64];
+        } else if (sampleRate && sampleRate < 32000) {
+            valid = [8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160];
+        } else {
+            valid = [32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320];
+        }
+        let target = Number(bitrate) || 0;
+        if (target <= 0) return 0;
+        let best = valid[0];
+        let bestDiff = Math.abs(best - target);
+        for (let i = 1; i < valid.length; i += 1) {
+            let diff = Math.abs(valid[i] - target);
+            if (diff < bestDiff || (diff === bestDiff && valid[i] < best)) {
+                best = valid[i];
+                bestDiff = diff;
+            }
+        }
+        return best;
+    }
+
+    function setToolEstimatorMessage(box, iconId, text, state) {
+        box.innerHTML = '';
+        let icon = document.createElement('span');
+        icon.className = 'tool-estimator-icon';
+        icon.setAttribute('aria-hidden', 'true');
+        icon.innerHTML = spriteIcon(iconId);
+        let message = document.createElement('span');
+        message.className = 'tool-estimator-text';
+        message.textContent = text;
+        box.appendChild(icon);
+        box.appendChild(message);
+        box.classList.toggle('is-over', state === 'over');
+        box.classList.toggle('is-neutral', state === 'neutral');
+        box.style.display = 'flex';
+    }
+
     function updateToolEstimator() {
         let box = document.getElementById('toolEstimator');
         if (!box) return;
@@ -7793,44 +7893,65 @@ HTML_TEMPLATE = """
                 }
             }
         }
-        let origBitrate = sample ? Number(sample.bitrate || 0) / 1000 : 0;
-        if (!(origBitrate > 0) && duration > 0 && totalSize > 0) {
-            origBitrate = (totalSize * 8) / duration / 1000;
-        }
-        if (!(origBitrate > 0)) origBitrate = 64;
-        let bitrate = Number(options.bitrate || 0);
-        if (!(bitrate > 0)) bitrate = origBitrate;
+        let origKbps = (totalSize > 0 && duration > 0)
+            ? (totalSize * 8) / duration / 1000
+            : 0;
+        if (!(origKbps > 0)) origKbps = sample ? Number(sample.bitrate || 0) / 1000 : 0;
+        if (!(origKbps > 0)) origKbps = 128;
+        let totalFiles = Number(activeToolAnalysis.total_files || 0);
+        let nonMp3 = Number(activeToolAnalysis.non_mp3_files || 0);
+        let mp3Only = totalFiles > 0 && nonMp3 === 0;
+        let bitrateOpt = Number(options.bitrate || 0) || 0;
         let speed = Number(options.speed || 1);
         if (!(speed > 0)) speed = 1;
-        let sampleRate = Number(options.sample_rate || 0);
-        if (!(sampleRate > 0)) sampleRate = sample ? Number(sample.sample_rate || 0) : 0;
-        if (!(sampleRate > 0)) sampleRate = 44100;
-        let channels = Number(options.channels || 0);
-        if (!(channels > 0)) channels = sample ? Number(sample.channels || 0) : 0;
-        if (!(channels > 0)) channels = 2;
-        let quality = Number(options.quality);
-        if (!isFinite(quality) || quality < 0) quality = 4;
-        let bytesPerSecond = (bitrate * 1000) / 8;
-        let baseBytes = (duration / speed) * bytesPerSecond;
-        let rateFactor = 1.0;
-        if (sampleRate <= 8000) rateFactor = 0.55;
-        else if (sampleRate <= 16000) rateFactor = 0.68;
-        else if (sampleRate <= 22050) rateFactor = 0.82;
-        let channelFactor = channels === 1 ? 0.72 : 1.0;
-        let qualityFactor = 1.06 - Math.min(9, Math.max(0, quality)) * 0.02;
-        let estimatedBytes = baseBytes * rateFactor * channelFactor * qualityFactor;
+        let sampleRateOpt = Number(options.sample_rate || 0) || 0;
+        let originalSampleRate = sample ? Number(sample.sample_rate || 0) : 0;
+        let sampleRate = sampleRateOpt > 0
+            ? sampleRateOpt
+            : (originalSampleRate > 0 ? originalSampleRate : 44100);
+        let sampleRateChanged = sampleRateOpt > 0 &&
+            (!originalSampleRate || sampleRateOpt !== originalSampleRate);
+        let hasChange = !mp3Only || bitrateOpt > 0 || speed > 1.0001 || sampleRateChanged;
+        if (!(duration > 0) || !(totalSize > 0)) {
+            setToolEstimatorMessage(box, 'ico-info',
+                'تعذر تقدير الحجم — بيانات المدة غير متاحة', 'neutral');
+            return;
+        }
+        if (!hasChange) {
+            setToolEstimatorMessage(box, 'ico-equal',
+                'كما الأصل — لا تغيير متوقع في الحجم • الحجم الحالي: ' + formatToolSize(totalSize),
+                'neutral');
+            return;
+        }
+        let targetKbps;
+        if (bitrateOpt > 0) {
+            targetKbps = nearestToolBitrate(bitrateOpt, sampleRate);
+        } else if (mp3Only && !sampleRateChanged) {
+            targetKbps = origKbps;
+        } else {
+            targetKbps = nearestToolBitrate(origKbps, sampleRate);
+        }
+        if (!(targetKbps > 0)) targetKbps = origKbps;
+        let estimatedBytes = (duration / speed) * (targetKbps * 1000 / 8);
+        if (!isFinite(estimatedBytes) || estimatedBytes <= 0) estimatedBytes = totalSize;
         let savedBytes = totalSize - estimatedBytes;
-        let savedPct = totalSize > 0 ? (savedBytes / totalSize) * 100 : 0;
+        let savedPct = (savedBytes / totalSize) * 100;
         let pct = Math.abs(savedPct);
         let pctText = pct >= 10 ? pct.toFixed(0) : pct.toFixed(1);
         let sizeText = formatToolSize(estimatedBytes);
-        if (savedPct >= 0) {
-            box.textContent = '📉 توفير ~' + pctText + '% • الحجم النهائي المقدر: ' + sizeText;
+        if (pct < 0.5) {
+            setToolEstimatorMessage(box, 'ico-equal',
+                'لا تغيير متوقع في الحجم • الحجم النهائي المقدر: ' + sizeText,
+                'neutral');
+        } else if (savedBytes > 0) {
+            setToolEstimatorMessage(box, 'ico-trend-down',
+                'توفير متوقع ~' + pctText + '% • الحجم النهائي المقدر: ' + sizeText,
+                'ok');
         } else {
-            box.textContent = '📈 زيادة ~' + pctText + '% • الحجم النهائي المقدر: ' + sizeText;
+            setToolEstimatorMessage(box, 'ico-trend-up',
+                'زيادة متوقعة ~' + pctText + '% • الحجم النهائي المقدر: ' + sizeText,
+                'over');
         }
-        box.classList.toggle('is-over', savedPct < 0);
-        box.style.display = 'flex';
     }
 
     function openToolModal(toolId) {
@@ -7839,7 +7960,7 @@ HTML_TEMPLATE = """
         activeToolAnalysis = null;
         toolAnalyzeSeq += 1;
         let seq = toolAnalyzeSeq;
-        document.getElementById('toolModalIcon').textContent = '🧰';
+        applyToolIcon(document.getElementById('toolModalIcon'), 'ico-toolbox', 'ico-toolbox');
         document.getElementById('toolModalName').textContent = 'جاري تحميل الأداة…';
         let cat = document.getElementById('toolModalCategory');
         cat.textContent = '';
@@ -7851,7 +7972,7 @@ HTML_TEMPLATE = """
         document.getElementById('toolForm').innerHTML = '';
         let estimator = document.getElementById('toolEstimator');
         estimator.style.display = 'none';
-        estimator.classList.remove('is-over');
+        estimator.classList.remove('is-over', 'is-neutral');
         estimator.textContent = '';
         let runBtn = document.getElementById('toolRunBtn');
         runBtn.disabled = true;
@@ -7959,24 +8080,85 @@ HTML_TEMPLATE = """
         box.className = 'tool-result';
         let res = result && typeof result === 'object' ? result : {};
         let summary = res.summary && typeof res.summary === 'object' ? res.summary : null;
+        let failed = Number(res.failed || 0);
         let titleText = summary && summary.title
             ? String(summary.title)
             : (status === 'success' ? 'تم التشغيل بنجاح'
                 : (status === 'cancelled' ? 'تم إلغاء التشغيل' : 'اكتمل التشغيل'));
-        if (status === 'cancelled') box.classList.add('is-warn');
-        else if (status === 'success') box.classList.add(Number(res.failed || 0) > 0 ? 'is-warn' : 'is-success');
+        if (status === 'cancelled' || status === 'error') box.classList.add('is-warn');
+        else if (status === 'success') box.classList.add(failed > 0 ? 'is-warn' : 'is-success');
         else box.classList.add('is-warn');
         let title = document.createElement('div');
         title.className = 'tool-result-title';
-        title.textContent = titleText;
+        let titleIcon = document.createElement('span');
+        titleIcon.className = 'tool-result-title-icon';
+        titleIcon.setAttribute('aria-hidden', 'true');
+        titleIcon.innerHTML = spriteIcon(status === 'success' && !failed ? 'ico-check' : 'ico-alert');
+        let titleLabel = document.createElement('span');
+        titleLabel.textContent = titleText;
+        title.appendChild(titleIcon);
+        title.appendChild(titleLabel);
         box.appendChild(title);
+
+        let hiddenRowLabels = {};
+        let bytesBefore = Number(res.bytes_before);
+        let bytesAfter = Number(res.bytes_after);
+        let hasBytes = isFinite(bytesBefore) && isFinite(bytesAfter) &&
+            bytesBefore > 0 && bytesAfter >= 0;
+        if (hasBytes) {
+            let saved = (res.saved_bytes !== undefined && res.saved_bytes !== null &&
+                isFinite(Number(res.saved_bytes)))
+                ? Number(res.saved_bytes) : bytesBefore - bytesAfter;
+            let pct = (res.saved_percent !== undefined && res.saved_percent !== null &&
+                isFinite(Number(res.saved_percent)))
+                ? Number(res.saved_percent) : (saved / bytesBefore) * 100;
+            let pctAbs = Math.abs(pct);
+            let neutral = Math.abs(saved) < 1 || pctAbs < 0.05;
+            let hero = document.createElement('div');
+            hero.className = 'tool-result-hero ' +
+                (neutral ? 'is-neutral' : (saved > 0 ? 'is-savings' : 'is-increase'));
+            let heroIcon = document.createElement('div');
+            heroIcon.className = 'tool-result-hero-icon';
+            heroIcon.setAttribute('aria-hidden', 'true');
+            heroIcon.innerHTML = spriteIcon(neutral ? 'ico-equal'
+                : (saved > 0 ? 'ico-trend-down' : 'ico-trend-up'));
+            let main = document.createElement('div');
+            main.className = 'tool-result-hero-main';
+            let kicker = document.createElement('div');
+            kicker.className = 'tool-result-hero-kicker';
+            kicker.textContent = neutral ? 'الحجم النهائي'
+                : (saved > 0 ? 'صافي التوفير' : 'زيادة الحجم');
+            let value = document.createElement('div');
+            value.className = 'tool-result-hero-value num';
+            value.textContent = neutral ? formatToolSize(bytesAfter)
+                : formatToolSize(Math.abs(saved));
+            let sub = document.createElement('div');
+            sub.className = 'tool-result-hero-sub';
+            sub.textContent = 'قبل: ' + formatToolSize(bytesBefore) +
+                ' • بعد: ' + formatToolSize(bytesAfter);
+            main.appendChild(kicker);
+            main.appendChild(value);
+            main.appendChild(sub);
+            let badge = document.createElement('div');
+            badge.className = 'tool-result-hero-badge num';
+            badge.textContent = neutral ? '0%'
+                : ((saved > 0 ? '-' : '+') + pctAbs.toFixed(1) + '%');
+            hero.appendChild(heroIcon);
+            hero.appendChild(main);
+            hero.appendChild(badge);
+            box.appendChild(hero);
+            hiddenRowLabels['التوفير'] = true;
+            hiddenRowLabels['الزيادة'] = true;
+        }
         let rows = document.createElement('div');
         rows.className = 'tool-result-rows';
         if (summary && Array.isArray(summary.rows)) {
             summary.rows.forEach(function(row) {
                 if (!row || typeof row !== 'object') return;
                 if (row.label === undefined && row.value === undefined) return;
-                addToolResultRow(rows, String(row.label === undefined ? '' : row.label),
+                let rowLabel = String(row.label === undefined ? '' : row.label);
+                if (hiddenRowLabels[rowLabel]) return;
+                addToolResultRow(rows, rowLabel,
                     String(row.value === undefined ? '' : row.value));
             });
         } else {
@@ -7984,7 +8166,9 @@ HTML_TEMPLATE = """
             Object.keys(res).forEach(function(key) {
                 if (shown >= 5 || key === 'summary' || key === 'failed_details' ||
                     key === 'root' || key === 'mode' || key === 'output_dir' ||
-                    key === 'archive' || key === 'output_archive') return;
+                    key === 'output_file' || key === 'archive' || key === 'output_archive' ||
+                    key === 'bytes_before' || key === 'bytes_after' || key === 'saved_bytes' ||
+                    key === 'saved_percent') return;
                 let value = res[key];
                 if (value === null || typeof value === 'object') return;
                 if (typeof value === 'boolean') value = value ? 'نعم' : 'لا';
@@ -8011,7 +8195,13 @@ HTML_TEMPLATE = """
         box.className = 'tool-result is-error';
         let title = document.createElement('div');
         title.className = 'tool-result-title';
-        title.textContent = 'فشل التشغيل';
+        let titleIcon = document.createElement('span');
+        titleIcon.setAttribute('aria-hidden', 'true');
+        titleIcon.innerHTML = spriteIcon('ico-alert');
+        let titleLabel = document.createElement('span');
+        titleLabel.textContent = 'فشل التشغيل';
+        title.appendChild(titleIcon);
+        title.appendChild(titleLabel);
         box.appendChild(title);
         let detail = document.createElement('div');
         detail.textContent = message || 'خطأ غير معروف';
@@ -8053,7 +8243,7 @@ HTML_TEMPLATE = """
         let icon = document.createElement('span');
         icon.className = 'tool-ops-card-icon';
         icon.setAttribute('aria-hidden', 'true');
-        icon.textContent = task.icon || '🧰';
+        applyToolIcon(icon, task.icon, 'ico-toolbox');
         head.appendChild(icon);
 
         let titles = document.createElement('div');
@@ -8219,7 +8409,7 @@ HTML_TEMPLATE = """
             jobId: '',
             toolId: schema.id,
             name: schema.name || schema.id || 'أداة',
-            icon: schema.icon || '🧰',
+            icon: schema.icon || 'ico-toolbox',
             target: target.path,
             status: 'running',
             percent: 0,
@@ -8376,7 +8566,7 @@ HTML_TEMPLATE = """
                     jobId: data.job_id,
                     toolId: data.tool_id || '',
                     name: data.tool_id || 'أداة',
-                    icon: '🧰',
+                    icon: 'ico-toolbox',
                     target: data.root || '',
                     status: 'running',
                     percent: 0,

@@ -1,13 +1,14 @@
 {
   "name": "ضاغط ملفات MP3 الجماعي",
-  "icon": "🎵",
-  "description": "ضغط المجلدات الصوتية بشكل متكرر مع معدل بت ذكي وتحكم بالسرعة واستبدال آمن.",
+  "icon": "ico-music",
+  "description": "ضغط وتحويل الملفات الصوتية إلى MP3: ملفات مفردة أو مجلدات أو أرشيفات ZIP مع توفير حقيقي واستبدال آمن.",
   "category": "صوتيات",
   "fields": [
     {
       "key": "bitrate",
       "label": "معدل البت",
-      "icon": "🎚️",
+      "icon": "ico-meter",
+      "tone": "accent",
       "type": "select",
       "default": 0,
       "options": [
@@ -49,7 +50,8 @@
     {
       "key": "sample_rate",
       "label": "معدل العينة",
-      "icon": "🎼",
+      "icon": "ico-waveform",
+      "tone": "usb",
       "type": "select",
       "default": 0,
       "options": [
@@ -79,7 +81,8 @@
     {
       "key": "channels",
       "label": "القنوات",
-      "icon": "🎧",
+      "icon": "ico-headphones",
+      "tone": "sdcard",
       "type": "select",
       "default": 0,
       "options": [
@@ -101,7 +104,8 @@
     {
       "key": "quality",
       "label": "مستوى الضغط (0–9)",
-      "icon": "✨",
+      "icon": "ico-sparkles",
+      "tone": "sand",
       "type": "select",
       "default": -1,
       "options": [
@@ -155,7 +159,8 @@
     {
       "key": "speed",
       "label": "السرعة",
-      "icon": "⏩",
+      "icon": "ico-speed",
+      "tone": "card",
       "type": "select",
       "default": 1.0,
       "options": [
@@ -185,20 +190,21 @@
     {
       "key": "output_mode",
       "label": "وضع الإخراج",
-      "icon": "📁",
+      "icon": "ico-output",
+      "tone": "accent",
       "type": "select",
       "default": "overwrite",
       "options": [
         {
           "value": "overwrite",
-          "label": "كما الأصل — استبدال آمن"
+          "label": "استبدال آمن — كما الأصل"
         },
         {
           "value": "comp",
-          "label": "إنشاء مجلد _comp بجوار المجلد الأصلي"
+          "label": "نسخة منفصلة (ملف بجواره أو _comp)"
         }
       ],
-      "help": "الاستبدال الآمن يكتب ملفاً مؤقتاً ثم يستبدل الأصل بعد نجاح ffmpeg. وضع النسخ ينشئ مجلد _comp بجوار المجلد الأصلي."
+      "help": "الاستبدال الآمن يستبدل ملف MP3 الأصلي بعد نجاح التحويل، ويحوّل الملفات الأخرى إلى MP3 بجوارها. وضع النسخة ينشئ ملف _comp.mp3 بجوار الملف المفرد دون مجلد، أو مجلد _comp بجوار المجلد الأصلي."
     }
   ],
   "presets": {
