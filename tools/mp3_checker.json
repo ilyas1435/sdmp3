@@ -1,0 +1,24 @@
+{
+  "name": "فاحص ملفات MP3 التالفة",
+  "icon": "ico-waveform",
+  "description": "يفحص ملفات MP3 داخل المجلد أو الملف المحدد ويكشف الملفات التالفة مع زر لحذفها.",
+  "category": "صوتيات",
+  "fields": [
+    {
+      "key": "recursive",
+      "label": "فحص المجلدات الفرعية",
+      "type": "boolean",
+      "default": true,
+      "icon": "ico-folder",
+      "tone": "accent"
+    }
+  ],
+  "presets": {
+    "recursive": true
+  },
+  "ui": {
+    "summary": "mp3_check",
+    "action_label": "فحص الملفات",
+    "archive_mode": "file"
+  }
+}

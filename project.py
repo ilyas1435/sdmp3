@@ -52,9 +52,9 @@ from sdmp3_version import validate_version
 from sdmp3_archives import ZipArchiveError, iter_zip_files
 from sdmp3_tools import (list_tools, load_tool_schema, analyze_tool,
                          start_tool_job, get_tool_progress, cancel_tool_job,
-                         save_presets,
+                         save_presets, delete_tool_files,
                          ToolError, ToolBusyError, ToolNotFoundError)
-from sdmp3_date_spoof import scrub_metadata_dates
+from sdmp3_date_spoof import scrub_metadata_dates, scrub_and_spoof
 
 try:
     import edge_tts
@@ -963,9 +963,8 @@ def spoof_tree(dest_path, start_ts, on_progress=None, cancelled=None, skip_roots
                 p = os.path.join(root, name)
                 if on_progress is not None:
                     on_progress(p)
-                # Unsupported extensions return before touching the filesystem.
-                scrub_metadata_dates(p, current)
-                if apply_spoof_time(p, current):
+                # Scrub embedded dates + set old atime/mtime in one fast pass.
+                if scrub_and_spoof(p, current):
                     current += 60
                     done += 1
             for name in dirs:
@@ -985,8 +984,7 @@ def spoof_tree(dest_path, start_ts, on_progress=None, cancelled=None, skip_roots
                 return done, None
             if on_progress is not None:
                 on_progress(dest_path)
-            scrub_metadata_dates(dest_path, current)
-            if apply_spoof_time(dest_path, current):
+            if scrub_and_spoof(dest_path, current):
                 done += 1
         return done, None
     except Exception as exc:
@@ -4518,6 +4516,15 @@ HTML_TEMPLATE = """
         .tool-result-badge.is-portable { color:var(--success); border-color:var(--ok-line); background:var(--ok-soft); }
         .tool-result-badge.is-internal { color:var(--text-muted); }
         .tool-result-badge.is-conditional { color:var(--warning); border-color:var(--warning-line); background:var(--warning-soft); }
+        .tool-damage-list { margin-top:10px; display:flex; flex-direction:column; gap:6px; }
+        .tool-damage-item { display:flex; align-items:flex-start; gap:8px; padding:8px 10px; border-radius:10px; border:1px solid var(--danger-line); background:var(--danger-soft); }
+        .tool-damage-icon { width:24px; height:24px; border-radius:7px; display:inline-flex; align-items:center; justify-content:center; flex:0 0 auto; background:var(--surface-field); border:1px solid var(--danger-line); color:var(--danger-ink); }
+        .tool-damage-icon svg { width:14px; height:14px; }
+        .tool-damage-main { flex:1 1 auto; min-width:0; }
+        .tool-damage-name { color:var(--text); font-weight:600; overflow-wrap:anywhere; }
+        .tool-damage-sub { color:var(--text-muted); font-size:calc(11px * var(--font-scale)); overflow-wrap:anywhere; }
+        .tool-damage-reason { color:var(--danger-ink); font-size:calc(11px * var(--font-scale)); overflow-wrap:anywhere; }
+        .tool-damage-actions { display:flex; justify-content:flex-end; margin-top:2px; }
         .tool-result-row.is-warn .tool-result-icon { background:var(--warning-soft); border-color:var(--warning-line); color:var(--warning); }
         .tool-result-row.is-warn .tool-result-val { color:var(--warning); }
         .tool-result-row.is-ok .tool-result-icon { background:var(--ok-soft); border-color:var(--ok-line); color:var(--success); }
@@ -8170,6 +8177,125 @@ HTML_TEMPLATE = """
         container.appendChild(row);
     }
 
+    function deleteToolDamagedFiles(btn, box, res) {
+        if (!res || !Array.isArray(res.damaged) || !res.damaged.length) return;
+        if (!window.confirm('حذف ' + res.damaged.length + ' ملف MP3 تالف نهائياً من الكارت؟')) return;
+        let files = res.damaged.map(function(item) { return item.path; });
+        btn.disabled = true;
+        let toolId = res.tool_id || 'mp3_checker';
+        fetch('/api/tools/' + encodeURIComponent(toolId) + '/delete', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({path: res.root, files: files})
+        }).then(function(r) {
+            return r.json().then(function(data) { return {ok: r.ok, data: data || {}}; });
+        }).then(function(out) {
+            if (!out.ok) throw new Error(out.data.error || 'تعذر حذف الملفات');
+            let deleted = Array.isArray(out.data.deleted) ? out.data.deleted : [];
+            let deletedSet = new Set(deleted);
+            res.damaged = res.damaged.filter(function(item) { return !deletedSet.has(item.path); });
+            res.deleted_count = (Number(res.deleted_count) || 0) + deleted.length;
+            let failures = Array.isArray(out.data.failed) ? out.data.failed : [];
+            res.failed = failures.length;
+            let summary = res.summary && typeof res.summary === 'object' ? res.summary : {};
+            if (!Array.isArray(summary.rows)) summary.rows = [];
+            let remaining = res.damaged.length;
+            summary.rows.forEach(function(row) {
+                if (!row || typeof row !== 'object') return;
+                if (row.key === 'damaged') {
+                    row.value = String(remaining);
+                    row.tone = remaining ? 'warn' : 'ok';
+                    row.icon = remaining ? 'ico-alert' : 'ico-check';
+                }
+                if (row.key === 'deleted') {
+                    row.value = String(res.deleted_count);
+                }
+            });
+            if (!summary.rows.some(function(row) { return row && row.key === 'deleted'; })) {
+                summary.rows.push({
+                    key: 'deleted', label: 'تم الحذف',
+                    value: String(res.deleted_count), icon: 'ico-trash',
+                    ltr: false, tone: 'ok'
+                });
+            }
+            let note;
+            if (failures.length) {
+                note = 'تم حذف ' + deleted.length + ' ملف، وتعذر حذف ' + failures.length + ' ملف.';
+            } else if (remaining) {
+                note = 'تم حذف ' + deleted.length + ' ملف تالف.';
+            } else {
+                note = 'تم حذف جميع الملفات التالفة بنجاح.';
+            }
+            summary.note = note;
+            res.note = note;
+            res.summary = summary;
+            renderToolResultInto(box, res, 'success');
+            if (typeof refreshBrowserAfterTool === 'function') refreshBrowserAfterTool();
+            if (typeof showAppToast === 'function') {
+                showAppToast(note, failures.length ? 'info' : 'success');
+            }
+        }).catch(function(err) {
+            btn.disabled = false;
+            let msg = (err && err.message) ? err.message : 'تعذر حذف الملفات';
+            let summary = res.summary && typeof res.summary === 'object' ? res.summary : {};
+            summary.note = msg;
+            res.summary = summary;
+            renderToolResultInto(box, res, 'success');
+            if (typeof showAppToast === 'function') showAppToast(msg, 'error');
+        });
+    }
+
+    function renderToolDamageSection(box, res) {
+        if (!Array.isArray(res.damaged) || !res.damaged.length) return;
+        let section = document.createElement('div');
+        section.className = 'tool-damage-list';
+        res.damaged.forEach(function(item) {
+            if (!item || typeof item !== 'object') return;
+            let row = document.createElement('div');
+            row.className = 'tool-damage-item';
+            let icon = document.createElement('span');
+            icon.className = 'tool-damage-icon';
+            icon.setAttribute('aria-hidden', 'true');
+            icon.innerHTML = spriteIcon('ico-alert');
+            let main = document.createElement('div');
+            main.className = 'tool-damage-main';
+            let name = document.createElement('div');
+            name.className = 'tool-damage-name';
+            name.textContent = String(item.name || item.path || '');
+            main.appendChild(name);
+            let parts = [];
+            if (item.rel && item.rel !== item.name) parts.push(String(item.rel));
+            if (item.size_text) parts.push(String(item.size_text));
+            if (parts.length) {
+                let sub = document.createElement('div');
+                sub.className = 'tool-damage-sub num';
+                sub.textContent = parts.join(' · ');
+                main.appendChild(sub);
+            }
+            if (item.reason) {
+                let reason = document.createElement('div');
+                reason.className = 'tool-damage-reason';
+                reason.textContent = String(item.reason);
+                main.appendChild(reason);
+            }
+            row.appendChild(icon);
+            row.appendChild(main);
+            section.appendChild(row);
+        });
+        let actions = document.createElement('div');
+        actions.className = 'tool-damage-actions';
+        let delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'btn btn-danger btn-sm';
+        delBtn.innerHTML = spriteIcon('ico-trash') + ' حذف التالف (' + res.damaged.length + ')';
+        delBtn.addEventListener('click', function() {
+            deleteToolDamagedFiles(delBtn, box, res);
+        });
+        actions.appendChild(delBtn);
+        section.appendChild(actions);
+        box.appendChild(section);
+    }
+
     function renderToolResultInto(box, result, status) {
         box.innerHTML = '';
         box.className = 'tool-result';
@@ -8285,6 +8411,7 @@ HTML_TEMPLATE = """
             msg.textContent = res.message;
             box.appendChild(msg);
         }
+        renderToolDamageSection(box, res);
     }
 
     function renderToolResultErrorInto(box, message) {
@@ -13432,6 +13559,21 @@ def api_tool_save_presets(tool_id):
         return jsonify({'success': False,
                         'error': 'تعذر حفظ إعدادات الأداة: {}'.format(exc)}), 500
     return jsonify({'success': True, 'presets': saved})
+
+@app.route('/api/tools/<tool_id>/delete', methods=['POST'])
+def api_tool_delete_files(tool_id):
+    data = request.get_json(silent=True) or {}
+    try:
+        result = delete_tool_files(tool_id, data.get('path'), data.get('files'))
+    except ToolNotFoundError as exc:
+        return jsonify({'success': False, 'error': str(exc)}), 404
+    except ToolError as exc:
+        return jsonify({'success': False, 'error': str(exc)}), 400
+    except Exception as exc:
+        app.logger.exception('Tool delete failed: %s', tool_id)
+        return jsonify({'success': False,
+                        'error': 'تعذر حذف الملفات: {}'.format(exc)}), 500
+    return jsonify(result)
 
 @app.route('/api/tools/<tool_id>/run', methods=['POST'])
 def api_tool_run(tool_id):

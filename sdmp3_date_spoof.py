@@ -707,9 +707,7 @@ _HANDLERS = {
 }
 
 
-def _flush_writes(path, writes):
-    if not writes:
-        return False
+def _merge_writes(writes):
     merged = []
     for pos, payload in sorted(writes, key=lambda item: item[0]):
         if not payload:
@@ -725,8 +723,14 @@ def _flush_writes(path, writes):
             # Fully covered by previous write: skip.
             continue
         merged.append((start, bytearray(data)))
+    return merged
+
+
+def _flush_writes(path, writes):
+    if not writes:
+        return False
     with open(path, 'r+b') as handle:
-        for pos, payload in merged:
+        for pos, payload in _merge_writes(writes):
             handle.seek(pos)
             handle.write(payload)
     return True
@@ -1057,6 +1061,106 @@ _STREAM_HANDLERS = {
 }
 
 
+
+def _set_times(path, fd, timestamp):
+    """Set atime+mtime to *timestamp*; prefer the already-open fd."""
+    ns = int(float(timestamp) * 1000000000)
+    try:
+        os.utime(fd, ns=(ns, ns))
+        return True
+    except Exception:
+        pass
+    try:
+        os.utime(path, (timestamp, timestamp))
+        return True
+    except Exception:
+        try:
+            os.chmod(path, 0o777)
+            os.utime(path, (timestamp, timestamp))
+            return True
+        except Exception:
+            return False
+
+
+def _pwrite_all(fd, payload, offset):
+    view = memoryview(payload)
+    written = 0
+    while written < len(payload):
+        if hasattr(os, 'pwrite'):
+            n = os.pwrite(fd, view[written:], offset + written)
+        else:
+            os.lseek(fd, offset + written, os.SEEK_SET)
+            n = os.write(fd, view[written:])
+        if n <= 0:
+            raise OSError('pwrite failed')
+        written += n
+
+
+def scrub_and_spoof(path, timestamp):
+    """Scrub embedded metadata dates AND set old atime/mtime in one pass.
+
+    Fast paths:
+    - known non-media extension (txt, zip, ...): no open/stat, only utime.
+    - media extension: one O_RDWR|O_NOFOLLOW open + fstat + handler reads,
+      in-place pwrite only when dates changed, then utime on the same fd.
+    Returns True when the timestamp was applied.
+    """
+    ext = _extension(path)
+    if ext and ext not in _EXT_KIND:
+        return _set_times(path, None, timestamp)
+    flags = os.O_RDWR | getattr(os, 'O_NOFOLLOW', 0)
+    try:
+        fd = os.open(path, flags)
+    except Exception:
+        try:
+            os.chmod(path, 0o777)
+            fd = os.open(path, flags)
+        except Exception:
+            return _set_times(path, None, timestamp)
+    try:
+        try:
+            st = os.fstat(fd)
+        except OSError:
+            return _set_times(path, fd, timestamp)
+        if not stat.S_ISREG(st.st_mode):
+            return _set_times(path, fd, timestamp)
+        size = int(st.st_size)
+        kind = _EXT_KIND.get(ext, '')
+        try:
+            if size > 0:
+                if not kind:
+                    magic = _pread(fd, 12, 0)
+                    if magic[:2] == b'\xff\xd8':
+                        kind = 'jpeg'
+                    elif magic[:8] == b'\x89PNG\r\n\x1a\n':
+                        kind = 'png'
+                    elif magic[:4] == b'RIFF' and magic[8:12] == b'WEBP':
+                        kind = 'webp'
+                    elif magic[:4] in (b'II*\x00', b'MM\x00*'):
+                        kind = 'tiff'
+                    elif magic[:3] == b'ID3':
+                        kind = 'mp3'
+                    elif magic[:4] == b'fLaC':
+                        kind = 'flac'
+                    elif magic[:4] == b'RIFF' and magic[8:12] == b'WAVE':
+                        kind = 'wav'
+                    elif magic[:5] == b'%PDF-':
+                        kind = 'pdf'
+                handler = _STREAM_HANDLERS.get(kind)
+                if handler:
+                    writes = []
+                    handler(fd, size, timestamp, writes)
+                    for pos, payload in _merge_writes(writes):
+                        _pwrite_all(fd, payload, pos)
+        except Exception:
+            pass
+        return _set_times(path, fd, timestamp)
+    finally:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+
 def scrub_metadata_dates(path, timestamp):
     """Scrub embedded metadata dates in *path* to *timestamp*, in place.
 
@@ -1143,6 +1247,28 @@ def _self_test():
         assert replace_date_bytes(b'2024-01-02T03:04:05.123Z', ts) == b'2023-05-06T07:08:09.123Z'
         assert replace_date_bytes(b'2024', ts, bare_year=True) == b'2023'
         assert scrub_metadata_dates('/nonexistent/file.jpg', ts) is False
+        with tempfile.NamedTemporaryFile(suffix='.jpg', delete=False) as fh:
+            fh.write(payload)
+            temp2 = fh.name
+        try:
+            assert scrub_and_spoof(temp2, ts), 'combined spoof failed'
+            with open(temp2, 'rb') as fh:
+                out = fh.read()
+            assert b'2023:05:06 07:08:09' in out
+            assert b'2024:' not in out
+            st = os.stat(temp2)
+            assert abs(st.st_mtime - ts) < 2 and abs(st.st_atime - ts) < 2
+        finally:
+            os.unlink(temp2)
+        with tempfile.NamedTemporaryFile(suffix='.txt', delete=False) as fh:
+            fh.write(b'plain file')
+            temp3 = fh.name
+        try:
+            assert scrub_and_spoof(temp3, ts)
+            st = os.stat(temp3)
+            assert abs(st.st_mtime - ts) < 2 and abs(st.st_atime - ts) < 2
+        finally:
+            os.unlink(temp3)
     finally:
         os.unlink(temp)
     print('sdmp3_date_spoof self-test: ok')

@@ -59,10 +59,13 @@
 
 ### 🕓 Timestamp Spoofing
 - 🗓️ **This spoof mode** — obfuscate last-modified/last-accessed dates of all files & folders, and scrub embedded metadata dates (EXIF/XMP, PNG, ID3, MP4, FLAC, WAV, PDF) to the same old date — whole destination, or the entire storage if destination is empty.
+- ⚡ **Fast scrub** — the spoof walks inodes directly (fd-based `utime` + in-place metadata patch) and skips opening non-media files, so large MP3 libraries are stamped quickly.
 - 🔎 **Metadata viewer** (صندوق الأدوات › معلومات الملف والتواريخ) — reads all available dates (modified, accessed, internal change time, embedded EXIF/recording dates) and marks each date as visible on every device, this device only, or depending on the card/OS, with a portability summary warning if any externally visible date is recent.
 - ⚙️ **Automatic after every copy** — enable «تمويه تواريخ كل الوجهة تلقائياً بعد النسخ» in الإعدادات › عام. It spoofs the **whole destination** inside the copy worker, after verification, skipping your selected sources, protected folders and symlinks — and it still runs if Chrome was closed. Failures keep the copy successful and show a calm warning.
 - 🎲 **Randomised start date** — auto-generates a random timestamp inside **2023**.
 - 🛡️ **Bottom-up traversal** — children are processed before parents so parents' timestamps aren't reset by their own edits.
+
+- 🩺 **MP3 damage checker** (صندوق الأدوات › فاحص ملفات MP3 التالفة) — scans a folder or a single MP3, lists every damaged/truncated file with the reason, and offers a one-tap «حذف التالف» button that only removes files that still fail validation.
 
 ### 🚫 Delete Support
 - 🗑️ **Force-delete** — remove files/folders directly from the browser, with a background worker, a sweeping progress bar and a running "deleted N" count.

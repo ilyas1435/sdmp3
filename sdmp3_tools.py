@@ -851,6 +851,30 @@ def cancel_tool_job(job_id=None):
         return _snapshot_locked()
 
 
+def delete_tool_files(tool_id, root, files, tools_dir=None):
+    """Run an optional plugin delete_files(root, files) operation."""
+    schema, _raw, _json_path, py_path = _read_bundle(tool_id, tools_dir)
+    target = _validate_root(root)
+    if not isinstance(files, list) or not files:
+        raise ToolError('لم يتم تحديد ملفات للحذف')
+    if len(files) > 5000:
+        raise ToolError('عدد الملفات المطلوب حذفها كبير جداً')
+    module = _load_module(tool_id, py_path)
+    delete_fn = getattr(module, 'delete_files', None)
+    if not callable(delete_fn):
+        raise ToolError('هذه الأداة لا تدعم الحذف')
+    try:
+        result = delete_fn(target, files)
+    except ToolError:
+        raise
+    except Exception as exc:
+        raise ToolError(str(exc))
+    if not isinstance(result, dict):
+        raise ToolError('استجابة غير صالحة من الأداة')
+    result.setdefault('success', not result.get('failed'))
+    return result
+
+
 def reset_tool_state():
     """Clear the last finished job (used by tests); refuses while active."""
     with _STATE_LOCK:
@@ -877,6 +901,11 @@ def _self_test():
     assert meta_schema['icon'] == 'ico-info'
     assert meta_schema['ui']['summary'] == 'metadata'
     assert meta_schema['ui']['archive_mode'] == 'file'
+    assert any(item['id'] == 'mp3_checker' for item in summaries), summaries
+    check_schema = load_tool_schema('mp3_checker')
+    assert check_schema['icon'] == 'ico-waveform'
+    assert check_schema['ui']['archive_mode'] == 'file'
+    assert check_schema['fields'][0]['key'] == 'recursive'
     schema = load_tool_schema('audio_compressor')
     assert schema['name'] == 'ضاغط ملفات MP3 الجماعي'
     assert schema['icon'] == 'ico-music'

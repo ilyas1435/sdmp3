@@ -70,12 +70,21 @@ class ToolboxTests(unittest.TestCase):
     def test_catalog_schema_and_preset_coercion(self):
         tools = self.client.get('/api/tools').get_json()['tools']
         self.assertEqual([tool['id'] for tool in tools],
-                         ['audio_compressor', 'file_metadata'])
+                         ['audio_compressor', 'mp3_checker', 'file_metadata'])
         tool = tools[0]
         self.assertEqual(tool['name'], 'ضاغط ملفات MP3 الجماعي')
         self.assertEqual(tool['icon'], 'ico-music')
         self.assertEqual(tool['category'], 'صوتيات')
-        meta = tools[1]
+        checker = tools[1]
+        self.assertEqual(checker['name'], 'فاحص ملفات MP3 التالفة')
+        self.assertEqual(checker['icon'], 'ico-waveform')
+        self.assertEqual(checker['category'], 'صوتيات')
+        checker_schema = self.client.get('/api/tools/mp3_checker').get_json()
+        self.assertEqual(checker_schema['ui']['summary'], 'mp3_check')
+        self.assertEqual(checker_schema['ui']['archive_mode'], 'file')
+        self.assertEqual(checker_schema['fields'][0]['key'], 'recursive')
+        self.assertTrue(checker_schema['presets']['recursive'])
+        meta = tools[2]
         self.assertEqual(meta['name'], 'معلومات الملف والتواريخ')
         self.assertEqual(meta['icon'], 'ico-info')
         self.assertEqual(meta['category'], 'ملفات')
@@ -330,6 +339,114 @@ class ToolboxTests(unittest.TestCase):
         type_rows = [row for row in info['rows'] if row['key'] == 'type']
         self.assertEqual(type_rows[0]['value'], 'ملف ZIP')
         self.assertNotIn('archive', info)
+
+    def test_mp3_checker_scans_damaged_and_deletes_only_damaged(self):
+        root = os.path.join(self.tmp, 'فحص')
+        nested = os.path.join(root, 'فرعي')
+        os.makedirs(nested)
+        good = os.path.join(root, 'سليم.mp3')
+        good_nested = os.path.join(nested, 'سليم2.mp3')
+        _make_mp3(good, 440)
+        _make_mp3(good_nested, 550)
+        truncated = os.path.join(root, 'مقطوع.mp3')
+        with open(good, 'rb') as handle:
+            data = handle.read()
+        with open(truncated, 'wb') as handle:
+            handle.write(data[:max(64, len(data) // 2)])
+        junk = os.path.join(root, 'تالف.mp3')
+        with open(junk, 'wb') as handle:
+            handle.write(b'not an mp3 file ' * 100)
+        outside = os.path.join(self.tmp, 'خارجي.mp3')
+        with open(outside, 'wb') as handle:
+            handle.write(b'junk outside')
+        total = 4
+
+        analyzed = self.client.post('/api/tools/mp3_checker/analyze',
+                                    json={'path': root})
+        self.assertEqual(analyzed.status_code, 200, analyzed.get_json())
+        info = analyzed.get_json()
+        self.assertEqual(info['mp3_count'], total)
+        self.assertEqual(info['rows'][0]['label'], 'ملفات MP3')
+
+        response = self.client.post('/api/tools/mp3_checker/run', json={
+            'path': root, 'options': {'recursive': True},
+        })
+        self.assertEqual(response.status_code, 200, response.get_json())
+        snap = self._wait_job(response.get_json()['job_id'])
+        self.assertEqual(snap['status'], 'done', snap)
+        result = snap['result']
+        self.assertEqual(result['tool_id'], 'mp3_checker')
+        self.assertEqual(result['checked'], total)
+        self.assertEqual(result['healthy'], 2)
+        self.assertEqual(result['damaged_count'], 2)
+        damaged_paths = {item['path'] for item in result['damaged']}
+        self.assertEqual(damaged_paths, {truncated, junk})
+        self.assertTrue(all(item['reason'] for item in result['damaged']))
+        rows = {row['key']: row for row in result['summary']['rows']}
+        self.assertEqual(rows['damaged']['value'], '2')
+        self.assertEqual(rows['damaged']['tone'], 'warn')
+
+        # Non-recursive scan skips the nested valid file.
+        response = self.client.post('/api/tools/mp3_checker/run', json={
+            'path': root, 'options': {'recursive': False},
+        })
+        snap = self._wait_job(response.get_json()['job_id'])
+        self.assertEqual(snap['result']['checked'], 3)
+        self.assertEqual(snap['result']['healthy'], 1)
+
+        delete = self.client.post('/api/tools/mp3_checker/delete', json={
+            'path': root, 'files': [truncated, junk, good, outside],
+        })
+        self.assertEqual(delete.status_code, 200, delete.get_json())
+        deleted = delete.get_json()
+        self.assertEqual(set(deleted['deleted']), {truncated, junk})
+        self.assertEqual(deleted['deleted_count'], 2)
+        failed_paths = {item['path'] for item in deleted['failed']}
+        self.assertIn(good, failed_paths)
+        self.assertIn(outside, failed_paths)
+        self.assertFalse(os.path.exists(truncated))
+        self.assertFalse(os.path.exists(junk))
+        self.assertTrue(os.path.isfile(good))
+        self.assertTrue(os.path.isfile(outside))
+
+        bad_list = self.client.post('/api/tools/mp3_checker/delete', json={
+            'path': root, 'files': [],
+        })
+        self.assertEqual(bad_list.status_code, 400)
+        missing = self.client.post('/api/tools/mp3_checker/delete', json={
+            'path': os.path.join(self.tmp, 'nope'), 'files': [good],
+        })
+        self.assertEqual(missing.status_code, 400)
+        non_mp3 = os.path.join(self.tmp, 'نص.txt')
+        with open(non_mp3, 'w', encoding='utf-8') as handle:
+            handle.write('x')
+        rejected = self.client.post('/api/tools/mp3_checker/analyze',
+                                    json={'path': non_mp3})
+        self.assertEqual(rejected.status_code, 400)
+
+    def test_mp3_checker_reports_empty_folder_and_single_file(self):
+        root = os.path.join(self.tmp, 'فارغ')
+        os.makedirs(root)
+        response = self.client.post('/api/tools/mp3_checker/run', json={
+            'path': root, 'options': {'recursive': True},
+        })
+        self.assertEqual(response.status_code, 200, response.get_json())
+        snap = self._wait_job(response.get_json()['job_id'])
+        self.assertEqual(snap['status'], 'done', snap)
+        self.assertEqual(snap['result']['checked'], 0)
+        self.assertIn('لم يتم العثور', snap['result']['summary']['note'])
+
+        good = os.path.join(self.tmp, 'ملف.mp3')
+        _make_mp3(good, 330)
+        response = self.client.post('/api/tools/mp3_checker/run', json={
+            'path': good, 'options': {'recursive': True},
+        })
+        snap = self._wait_job(response.get_json()['job_id'])
+        self.assertEqual(snap['status'], 'done', snap)
+        self.assertEqual(snap['result']['checked'], 1)
+        self.assertEqual(snap['result']['healthy'], 1)
+        self.assertEqual(snap['result']['damaged_count'], 0)
+        self.assertEqual(snap['result']['summary']['rows'][1]['tone'], 'ok')
 
     def test_comp_mode_mirrors_tree_and_saves_presets(self):
         root = os.path.join(self.tmp, 'موسيقى')
