@@ -8,10 +8,12 @@ entries, inodes and playback order are never disturbed.
 import datetime
 import os
 import re
+import stat
 import struct
 import zlib
 
 MAX_READ = 32 * 1024 * 1024
+MAX_TAG = 8 * 1024 * 1024
 
 _DATE_RE = re.compile(
     rb'(?<!\d)(\d{4})([:\-/])(\d{1,2})\2(\d{1,2})'
@@ -730,29 +732,379 @@ def _flush_writes(path, writes):
     return True
 
 
+_EXT_KIND = {
+    '.jpg': 'jpeg', '.jpeg': 'jpeg', '.png': 'png', '.webp': 'webp',
+    '.tif': 'tiff', '.tiff': 'tiff', '.mp3': 'mp3', '.flac': 'flac',
+    '.wav': 'wav', '.mp4': 'mp4', '.m4a': 'mp4', '.m4b': 'mp4',
+    '.m4v': 'mp4', '.mov': 'mp4', '.3gp': 'mp4', '.3g2': 'mp4',
+    '.pdf': 'pdf',
+}
+
+
+def _pread(fd, length, offset):
+    if length <= 0:
+        return b''
+    data = os.pread(fd, length, offset)
+    while len(data) < length:
+        more = os.pread(fd, length - len(data), offset + len(data))
+        if not more:
+            break
+        data += more
+    return data
+
+
+def _shift(writes, local, base):
+    for pos, payload in local:
+        writes.append((base + pos, payload))
+
+
+def _patch_pdf_chunk(raw, timestamp):
+    old = bytes(raw)
+    dt = _spoof_dt(timestamp)
+
+    def repl(match):
+        head = match.group(1)
+        old_match = match.group(0)
+        digits = (b'%04d%02d%02d%02d%02d%02d' % (
+            dt.year, dt.month, dt.day, dt.hour, dt.minute, dt.second))
+        original = b''.join(group or b'' for group in match.groups()[1:])
+        new_match = head + digits[:len(original)] + old_match[len(head) + len(original):]
+        return new_match if len(new_match) == len(old_match) else old_match
+
+    mid = _PDF_DATE_RE.sub(repl, old)
+    new = replace_date_bytes(mid, timestamp, bare_year=False)
+    return new
+
+
+def _diff_writes(old, new, base=0):
+    out = []
+    if old == new or len(old) != len(new):
+        return out
+    start = None
+    for i, (a, b) in enumerate(zip(old, new)):
+        if a != b:
+            if start is None:
+                start = i
+        elif start is not None:
+            out.append((base + start, new[start:i]))
+            start = None
+    if start is not None:
+        out.append((base + start, new[start:]))
+    return out
+
+
+def _scrub_jpeg_stream(fd, size, timestamp, writes):
+    if size < 4 or _pread(fd, 2, 0) != b'\xff\xd8':
+        return
+    head = _pread(fd, min(size, 256 * 1024), 0)
+    if len(head) < size and b'\xff\xda' not in head:
+        head = _pread(fd, min(size, 8 * 1024 * 1024), 0)
+    buf = bytearray(head)
+    local = []
+    _scrub_jpeg(buf, local, timestamp)
+    _shift(writes, local, 0)
+
+
+def _scrub_png_stream(fd, size, timestamp, writes):
+    if size < 12 or _pread(fd, 8, 0) != b'\x89PNG\r\n\x1a\n':
+        return
+    pos = 8
+    while pos + 12 <= size:
+        head = _pread(fd, 8, pos)
+        if len(head) < 8:
+            break
+        length = struct.unpack_from('>I', head, 0)[0]
+        ctype = head[4:8]
+        body = pos + 8
+        if body + length + 4 > size:
+            break
+        if ctype in (b'tIME', b'eXIf', b'tEXt', b'iTXt') and length <= MAX_TAG:
+            raw = _pread(fd, length, body)
+            buf = bytearray(raw)
+            changed = False
+            if ctype == b'tIME' and length == 7:
+                dt = _spoof_dt(timestamp)
+                buf[:] = struct.pack('>HBBBBB', dt.year, dt.month, dt.day,
+                                     dt.hour, dt.minute, dt.second)
+                writes.append((body, bytes(buf)))
+                changed = True
+            elif ctype == b'eXIf':
+                local = []
+                if _patch_tiff(buf, local, 0, timestamp):
+                    changed = True
+                if local:
+                    _shift(writes, local, body)
+            elif ctype == b'tEXt':
+                sep = buf.find(b'\x00')
+                if sep != -1:
+                    old = bytes(buf[sep + 1:])
+                    new = replace_date_bytes(old, timestamp, bare_year=False)
+                    if new != old and len(new) == len(old):
+                        buf[sep + 1:] = new
+                        writes.append((body + sep + 1, new))
+                        changed = True
+            elif ctype == b'iTXt':
+                sep = buf.find(b'\x00')
+                if sep != -1 and sep + 3 <= len(buf):
+                    comp_flag = buf[sep + 1]
+                    rest = sep + 3
+                    lang_end = buf.find(b'\x00', rest)
+                    if comp_flag == 0 and lang_end != -1:
+                        trans_end = buf.find(b'\x00', lang_end + 1)
+                        if trans_end != -1:
+                            old = bytes(buf[trans_end + 1:])
+                            new = replace_date_bytes(old, timestamp, bare_year=False)
+                            if new != old and len(new) == len(old):
+                                buf[trans_end + 1:] = new
+                                writes.append((body + trans_end + 1, new))
+                                changed = True
+            if changed:
+                crc = struct.pack('>I', zlib.crc32(ctype + bytes(buf)) & 0xFFFFFFFF)
+                writes.append((body + length, crc))
+        pos = body + length + 4
+
+
+def _scrub_webp_stream(fd, size, timestamp, writes):
+    if size < 12 or _pread(fd, 4, 0) != b'RIFF' or _pread(fd, 4, 8) != b'WEBP':
+        return
+    pos = 12
+    while pos + 8 <= size:
+        head = _pread(fd, 8, pos)
+        if len(head) < 8:
+            break
+        ctype = head[:4]
+        length = struct.unpack_from('<I', head, 4)[0]
+        body = pos + 8
+        if body + length > size:
+            break
+        if ctype in (b'EXIF', b'XMP ') and length <= MAX_TAG:
+            raw = _pread(fd, length, body)
+            if ctype == b'EXIF':
+                buf = bytearray(raw)
+                start = 6 if buf[:6] == b'Exif\x00\x00' else 0
+                local = []
+                _patch_tiff(buf, local, start, timestamp)
+                _shift(writes, local, body)
+            else:
+                new = replace_date_bytes(raw, timestamp, bare_year=False)
+                if new != raw and len(new) == len(raw):
+                    writes.append((body, new))
+        pos = body + length + (length & 1)
+
+
+def _scrub_tiff_stream(fd, size, timestamp, writes):
+    head = _pread(fd, min(size, 4 * 1024 * 1024), 0)
+    if head[:4] not in (b'II*\x00', b'MM\x00*'):
+        return
+    buf = bytearray(head)
+    local = []
+    _patch_tiff(buf, local, 0, timestamp)
+    _shift(writes, local, 0)
+
+
+def _scrub_mp3_stream(fd, size, timestamp, writes):
+    head = _pread(fd, min(size, 10), 0)
+    if head[:3] == b'ID3' and len(head) >= 10:
+        tag_size = _synchsafe(head[6:10])
+        tag_len = min(size, 10 + tag_size)
+        if 10 < tag_len <= MAX_TAG:
+            buf = bytearray(_pread(fd, tag_len, 0))
+            local = []
+            _patch_id3v2(buf, local, timestamp)
+            _shift(writes, local, 0)
+    if size >= 128:
+        tail = _pread(fd, 128, size - 128)
+        if tail[:3] == b'TAG' and tail[93:97].isdigit():
+            year = '{:04d}'.format(_spoof_dt(timestamp).year).encode('ascii')
+            if bytes(tail[93:97]) != year:
+                writes.append((size - 128 + 93, year))
+
+
+def _scrub_flac_stream(fd, size, timestamp, writes):
+    if size < 8 or _pread(fd, 4, 0) != b'fLaC':
+        return
+    pos = 4
+    while pos + 4 <= size:
+        head = _pread(fd, 4, pos)
+        if len(head) < 4:
+            break
+        last = bool(head[0] & 0x80)
+        btype = head[0] & 0x7F
+        length = (head[1] << 16) | (head[2] << 8) | head[3]
+        body = pos + 4
+        end = body + length
+        if end > size:
+            break
+        if btype == 4 and 8 <= length <= MAX_TAG:
+            buf = bytearray(_pread(fd, length, body))
+            try:
+                p = 0
+                vlen = struct.unpack_from('<I', buf, p)[0]
+                p += 4 + vlen
+                if p + 4 <= len(buf):
+                    count = struct.unpack_from('<I', buf, p)[0]
+                    p += 4
+                    for _ in range(min(count, 1024)):
+                        if p + 4 > len(buf):
+                            break
+                        clen = struct.unpack_from('<I', buf, p)[0]
+                        p += 4
+                        if p + clen > len(buf):
+                            break
+                        comment = bytes(buf[p:p + clen])
+                        eq = comment.find(b'=')
+                        if eq > 0 and comment[:eq].upper() in _FLAC_DATE_KEYS:
+                            val = comment[eq + 1:]
+                            new_val = replace_date_bytes(val, timestamp, bare_year=True)
+                            if new_val != val and len(new_val) == len(val):
+                                writes.append((body + p + eq + 1, new_val))
+                        p += clen
+            except (struct.error, IndexError):
+                pass
+        pos = end
+        if last:
+            break
+
+
+def _scrub_wav_stream(fd, size, timestamp, writes):
+    if size < 12 or _pread(fd, 4, 0) != b'RIFF' or _pread(fd, 4, 8) != b'WAVE':
+        return
+    pos = 12
+    while pos + 8 <= size:
+        head = _pread(fd, 8, pos)
+        if len(head) < 8:
+            break
+        ctype = head[:4]
+        length = struct.unpack_from('<I', head, 4)[0]
+        body = pos + 8
+        end = min(size, body + length)
+        if ctype == b'LIST' and length <= MAX_TAG:
+            buf = bytearray(_pread(fd, min(length, size - body), body))
+            if buf[:4] == b'INFO':
+                p = 4
+                while p + 8 <= len(buf):
+                    sid = bytes(buf[p:p + 4])
+                    slen = struct.unpack_from('<I', buf, p + 4)[0]
+                    sbody = p + 8
+                    send = min(len(buf), sbody + slen)
+                    if sid in (b'ICRD', b'IDIT', b'ISFT', b'IENG'):
+                        raw = bytes(buf[sbody:send])
+                        new = replace_date_bytes(raw, timestamp, bare_year=(sid == b'ICRD'))
+                        if new != raw and len(new) == len(raw):
+                            writes.append((body + sbody, new))
+                    p = send + (slen & 1)
+        elif ctype in (b'id3 ', b'ID3 ') and length <= MAX_TAG:
+            buf = bytearray(_pread(fd, min(length, size - body), body))
+            local = []
+            _patch_id3v2(buf, local, timestamp)
+            _shift(writes, local, body)
+        elif ctype == b'bext' and length >= 340:
+            for off in (320, 330):
+                raw = _pread(fd, 10, body + off)
+                new = replace_date_bytes(raw, timestamp)
+                if new != raw and len(new) == len(raw):
+                    writes.append((body + off, new))
+        pos = end + (length & 1)
+
+
+def _scrub_mp4_stream(fd, size, timestamp, writes):
+    pos = 0
+    while pos + 8 <= size:
+        head = _pread(fd, 8, pos)
+        if len(head) < 8:
+            break
+        atom_size = struct.unpack_from('>I', head, 0)[0]
+        atype = head[4:8]
+        header = 8
+        if atom_size == 1 and pos + 16 <= size:
+            atom_size = struct.unpack_from('>Q', _pread(fd, 8, pos + 8), 0)[0]
+            header = 16
+        elif atom_size == 0:
+            atom_size = size - pos
+        if atom_size < header or pos + atom_size > size:
+            break
+        if atype == b'moov' and atom_size <= MAX_TAG:
+            buf = bytearray(_pread(fd, atom_size, pos))
+            local = []
+            _scrub_mp4(buf, local, timestamp)
+            _shift(writes, local, pos)
+        pos += atom_size
+
+
+def _scrub_pdf_stream(fd, size, timestamp, writes):
+    head = _pread(fd, min(size, 1024 * 1024), 0)
+    if b'%PDF-' not in head[:16]:
+        return
+    chunks = [(0, head)]
+    if size > 1024 * 1024:
+        tail_off = max(0, size - 1024 * 1024)
+        chunks.append((tail_off, _pread(fd, min(1024 * 1024, size - tail_off), tail_off)))
+    for off, raw in chunks:
+        new = _patch_pdf_chunk(raw, timestamp)
+        _shift(writes, _diff_writes(bytes(raw), new, 0), off)
+
+
+_STREAM_HANDLERS = {
+    'jpeg': _scrub_jpeg_stream,
+    'png': _scrub_png_stream,
+    'webp': _scrub_webp_stream,
+    'tiff': _scrub_tiff_stream,
+    'mp3': _scrub_mp3_stream,
+    'flac': _scrub_flac_stream,
+    'wav': _scrub_wav_stream,
+    'mp4': _scrub_mp4_stream,
+    'pdf': _scrub_pdf_stream,
+}
+
+
 def scrub_metadata_dates(path, timestamp):
     """Scrub embedded metadata dates in *path* to *timestamp*, in place.
 
-    Returns True when anything changed. Best-effort: unreadable or unsupported
-    files are left untouched without raising.
+    Fast path: unsupported extensions return before any filesystem call; large
+    media files are inspected by seeks and only metadata blocks are read/written.
+    Returns True when anything changed. Best-effort: errors are swallowed.
     """
     try:
-        if not path or os.path.islink(path) or not os.path.isfile(path):
-            return False
-        size = os.path.getsize(path)
-        if size <= 0 or size > MAX_READ:
-            return False
         ext = _extension(path)
-        with open(path, 'rb') as handle:
-            data = bytearray(handle.read())
-        kind = _detect(data, ext)
-        handler = _HANDLERS.get(kind)
-        if not handler:
+        if ext and ext not in _EXT_KIND:
             return False
-        writes = []
-        changed = handler(data, writes, timestamp)
-        if not changed:
-            # Still apply generic XMP-ish date replacement only for known metadata containers.
+        st = os.lstat(path)
+        if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
+            return False
+        size = int(st.st_size)
+        if size <= 0:
+            return False
+        kind = _EXT_KIND.get(ext, '')
+        fd = os.open(path, os.O_RDONLY)
+        try:
+            if not kind:
+                magic = _pread(fd, 12, 0)
+                if magic[:2] == b'\xff\xd8':
+                    kind = 'jpeg'
+                elif magic[:8] == b'\x89PNG\r\n\x1a\n':
+                    kind = 'png'
+                elif magic[:4] == b'RIFF' and magic[8:12] == b'WEBP':
+                    kind = 'webp'
+                elif magic[:4] in (b'II*\x00', b'MM\x00*'):
+                    kind = 'tiff'
+                elif magic[:3] == b'ID3':
+                    kind = 'mp3'
+                elif magic[:4] == b'fLaC':
+                    kind = 'flac'
+                elif magic[:4] == b'RIFF' and magic[8:12] == b'WAVE':
+                    kind = 'wav'
+                elif magic[:5] == b'%PDF-':
+                    kind = 'pdf'
+                else:
+                    return False
+            handler = _STREAM_HANDLERS.get(kind)
+            if not handler:
+                return False
+            writes = []
+            handler(fd, size, timestamp, writes)
+        finally:
+            os.close(fd)
+        if not writes:
             return False
         return _flush_writes(path, writes)
     except Exception:

@@ -957,14 +957,23 @@ def spoof_tree(dest_path, start_ts, on_progress=None, cancelled=None, skip_roots
 
         current = int(start_ts)
         for root, dirs, files in reversed(levels):
-            for name in files + dirs:
+            for name in files:
                 if cancelled is not None and cancelled():
                     return done, None
                 p = os.path.join(root, name)
                 if on_progress is not None:
                     on_progress(p)
-                if os.path.isfile(p) and not os.path.islink(p):
-                    scrub_metadata_dates(p, current)
+                # Unsupported extensions return before touching the filesystem.
+                scrub_metadata_dates(p, current)
+                if apply_spoof_time(p, current):
+                    current += 60
+                    done += 1
+            for name in dirs:
+                if cancelled is not None and cancelled():
+                    return done, None
+                p = os.path.join(root, name)
+                if on_progress is not None:
+                    on_progress(p)
                 if apply_spoof_time(p, current):
                     current += 60
                     done += 1
@@ -976,8 +985,7 @@ def spoof_tree(dest_path, start_ts, on_progress=None, cancelled=None, skip_roots
                 return done, None
             if on_progress is not None:
                 on_progress(dest_path)
-            if os.path.isfile(dest_path) and not os.path.islink(dest_path):
-                scrub_metadata_dates(dest_path, current)
+            scrub_metadata_dates(dest_path, current)
             if apply_spoof_time(dest_path, current):
                 done += 1
         return done, None
