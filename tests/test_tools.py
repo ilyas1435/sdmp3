@@ -69,11 +69,21 @@ class ToolboxTests(unittest.TestCase):
 
     def test_catalog_schema_and_preset_coercion(self):
         tools = self.client.get('/api/tools').get_json()['tools']
-        self.assertEqual([tool['id'] for tool in tools], ['audio_compressor'])
+        self.assertEqual([tool['id'] for tool in tools],
+                         ['audio_compressor', 'file_metadata'])
         tool = tools[0]
         self.assertEqual(tool['name'], 'ضاغط ملفات MP3 الجماعي')
         self.assertEqual(tool['icon'], 'ico-music')
         self.assertEqual(tool['category'], 'صوتيات')
+        meta = tools[1]
+        self.assertEqual(meta['name'], 'معلومات الملف والتواريخ')
+        self.assertEqual(meta['icon'], 'ico-info')
+        self.assertEqual(meta['category'], 'ملفات')
+        meta_schema = self.client.get('/api/tools/file_metadata').get_json()
+        self.assertEqual(meta_schema['fields'], [])
+        self.assertEqual(meta_schema['presets'], {})
+        self.assertEqual(meta_schema['ui']['summary'], 'metadata')
+        self.assertEqual(meta_schema['ui']['action_label'], 'عرض البيانات')
 
         schema = self.client.get('/api/tools/audio_compressor').get_json()
         self.assertEqual(schema['presets'], {
@@ -149,6 +159,75 @@ class ToolboxTests(unittest.TestCase):
         missing = self.client.post('/api/tools/audio_compressor/analyze',
                                    json={'path': os.path.join(self.tmp, 'nope')})
         self.assertEqual(missing.status_code, 400)
+
+    def test_metadata_tool_reports_dates_for_file_and_folder(self):
+        import datetime
+        root = os.path.join(self.tmp, 'بيانات')
+        os.makedirs(root)
+        target = os.path.join(root, 'ملف.txt')
+        with open(target, 'w', encoding='utf-8') as handle:
+            handle.write('hello metadata')
+        stamp = datetime.datetime(2025, 3, 4, 5, 6, 7).timestamp()
+        os.utime(target, (stamp, stamp))
+        os.makedirs(os.path.join(root, 'فرعي'))
+
+        analyzed = self.client.post('/api/tools/file_metadata/analyze',
+                                    json={'path': target})
+        self.assertEqual(analyzed.status_code, 200, analyzed.get_json())
+        info = analyzed.get_json()
+        self.assertEqual(info['kind'], 'file')
+        self.assertEqual(info['name'], 'ملف.txt')
+        self.assertEqual(info['extension'], '.txt')
+        self.assertEqual(info['size'], len('hello metadata'))
+        self.assertEqual(info['dates']['modified']['text'],
+                         '2025-03-04 05:06:07')
+        labels = [row['label'] for row in info['rows']]
+        self.assertEqual(labels[0], 'آخر تعديل')
+        self.assertIn('الحجم', labels)
+        self.assertIn('النوع', labels)
+        self.assertTrue(all(row.get('icon', '').startswith('ico-')
+                            for row in info['rows']))
+        self.assertTrue(all(row['value'] for row in info['rows']))
+
+        folder = self.client.post('/api/tools/file_metadata/analyze',
+                                  json={'path': root})
+        self.assertEqual(folder.status_code, 200, folder.get_json())
+        folder_info = folder.get_json()
+        self.assertEqual(folder_info['kind'], 'folder')
+        self.assertEqual(folder_info['file_count'], 1)
+        self.assertEqual(folder_info['folder_count'], 1)
+        self.assertIn('المحتوى', [row['label'] for row in folder_info['rows']])
+
+        response = self.client.post('/api/tools/file_metadata/run', json={
+            'path': target, 'options': {},
+        })
+        self.assertEqual(response.status_code, 200, response.get_json())
+        snap = self._wait_job(response.get_json()['job_id'])
+        self.assertEqual(snap['status'], 'done', snap)
+        result = snap['result']
+        self.assertEqual(result['summary']['title'], 'معلومات الملف')
+        self.assertEqual(result['dates']['modified']['text'],
+                         '2025-03-04 05:06:07')
+
+        missing = self.client.post('/api/tools/file_metadata/analyze',
+                                   json={'path': os.path.join(self.tmp, 'nope')})
+        self.assertEqual(missing.status_code, 400)
+
+    def test_metadata_tool_treats_zip_as_file_without_extracting(self):
+        archive = os.path.join(self.tmp, 'بيانات.zip')
+        with zipfile.ZipFile(archive, 'w') as zf:
+            zf.writestr('داخل.txt', 'x')
+        analyzed = self.client.post('/api/tools/file_metadata/analyze',
+                                    json={'path': archive})
+        self.assertEqual(analyzed.status_code, 200, analyzed.get_json())
+        info = analyzed.get_json()
+        self.assertEqual(info['kind'], 'file')
+        self.assertEqual(info['path'], archive)
+        self.assertEqual(info['size'], os.path.getsize(archive))
+        self.assertEqual(info['extension'], '.zip')
+        type_rows = [row for row in info['rows'] if row['key'] == 'type']
+        self.assertEqual(type_rows[0]['value'], 'ملف ZIP')
+        self.assertNotIn('archive', info)
 
     def test_comp_mode_mirrors_tree_and_saves_presets(self):
         root = os.path.join(self.tmp, 'موسيقى')

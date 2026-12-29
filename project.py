@@ -4433,10 +4433,12 @@ HTML_TEMPLATE = """
         .tool-analysis { display:flex; align-items:center; background:var(--surface-field); border:1px solid var(--field-line); border-radius:10px; padding:10px 12px; margin-bottom:10px; font-size:calc(13px * var(--font-scale)); color:var(--text-muted); line-height:1.55; flex-shrink:0; overflow-x:auto; white-space:nowrap; scrollbar-width:none; }
         .tool-analysis::-webkit-scrollbar { display:none; }
         .tool-analysis:empty { display:none; }
+        .tool-analysis.is-metadata { display:block; align-items:stretch; white-space:normal; overflow:visible; padding:4px 12px; }
         .tool-analysis-line { direction:rtl; color:var(--text); }
         .tool-analysis-line b { color:var(--accent-text); font-weight:600; }
         .tool-warning { color:var(--warning); font-size:calc(11.5px * var(--font-scale)); line-height:1.6; margin-top:6px; }
         .tool-form { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:9px; }
+        .tool-form:empty { display:none; }
         .tool-field { --field-accent:var(--accent); --field-accent-soft:var(--accent-soft); --field-accent-line:var(--accent-line); position:relative; background:var(--surface-field); border:1px solid var(--field-line); border-radius:12px; padding:10px 11px 11px; min-width:0; transition:border-color .15s ease, box-shadow .15s ease; }
         .tool-field.tone-usb { --field-accent:var(--kind-usb-ink); --field-accent-soft:var(--kind-usb-soft); --field-accent-line:var(--kind-usb-line); }
         .tool-field.tone-sdcard { --field-accent:var(--kind-sdcard-ink); --field-accent-soft:var(--kind-sdcard-soft); --field-accent-line:var(--kind-sdcard-line); }
@@ -4490,10 +4492,14 @@ HTML_TEMPLATE = """
         .tool-result-hero.is-increase .tool-result-hero-value { color:var(--warning); }
         .tool-result-hero-sub { margin-top:3px; color:var(--text-muted); font-size:calc(11.5px * var(--font-scale)); line-height:1.5; }
         .tool-result-hero-badge { flex:0 0 auto; align-self:flex-start; padding:4px 9px; border-radius:999px; border:1px solid var(--field-line); background:var(--surface-field); color:var(--text); font-size:calc(12px * var(--font-scale)); font-weight:700; }
-        .tool-result-rows { display:flex; flex-direction:column; gap:3px; }
-        .tool-result-row { display:flex; gap:8px; justify-content:space-between; align-items:baseline; padding:4px 0; border-bottom:1px solid var(--field-line); }
+        .tool-result-rows { display:flex; flex-direction:column; gap:1px; }
+        .tool-result-row { display:flex; gap:8px; justify-content:space-between; align-items:center; padding:6px 0; border-bottom:1px solid var(--field-line); }
         .tool-result-row:last-child { border-bottom:0; }
-        .tool-result-row .tool-result-val { color:var(--text); font-family:var(--num-font); direction:ltr; text-align:end; overflow-wrap:anywhere; }
+        .tool-result-label { display:inline-flex; align-items:center; gap:7px; min-width:0; color:var(--text-muted); }
+        .tool-result-icon { width:22px; height:22px; border-radius:7px; display:inline-flex; align-items:center; justify-content:center; background:var(--accent-soft); border:1px solid var(--accent-line); color:var(--accent-text); flex:0 0 auto; }
+        .tool-result-icon svg { width:13px; height:13px; }
+        .tool-result-row .tool-result-val { color:var(--text); font-family:var(--num-font); font-weight:600; direction:ltr; text-align:end; overflow-wrap:anywhere; }
+        .tool-result-row .tool-result-val.is-rtl { font-family:inherit; direction:rtl; }
         @media (max-width: 400px) {
             .tool-field { padding:8px 8px 9px; }
             .tool-field-label { font-size:calc(11px * var(--font-scale)); gap:5px; }
@@ -4591,6 +4597,7 @@ HTML_TEMPLATE = """
     <symbol id="ico-chevron-right" viewBox="0 0 24 24"><polyline points="9 18 15 12 9 6"></polyline></symbol>
     <symbol id="ico-chevron-down" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"></polyline></symbol>
     <symbol id="ico-folder" viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></symbol>
+    <symbol id="ico-file" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></symbol>
     <!-- Queue controls: saved operations, a new copy folder, and moving a row
          into / out of a copy folder. All stroke-only glyphs like the rest. -->
     <symbol id="ico-bookmark" viewBox="0 0 24 24"><path d="M6 3h12a1 1 0 0 1 1 1v17l-7-4-7 4V4a1 1 0 0 1 1-1z"></path></symbol>
@@ -7788,9 +7795,29 @@ HTML_TEMPLATE = """
 
     function renderToolAnalysis(data, schema) {
         let box = document.getElementById('toolAnalysisBox');
+        box.className = 'tool-analysis';
         box.innerHTML = '';
         box.title = '';
         if (!data) return;
+        let isMetadata = !!(schema && schema.ui && schema.ui.summary === 'metadata') ||
+            (data && Array.isArray(data.rows) && (data.kind === 'file' || data.kind === 'folder'));
+        if (isMetadata) {
+            box.classList.add('is-metadata');
+            let rowsWrap = document.createElement('div');
+            rowsWrap.className = 'tool-result-rows';
+            let metaRows = Array.isArray(data.rows) ? data.rows : [];
+            metaRows.forEach(function(row) {
+                if (!row || typeof row !== 'object') return;
+                if (row.label === undefined && row.value === undefined) return;
+                addToolResultRow(rowsWrap,
+                    String(row.label === undefined ? '' : row.label),
+                    String(row.value === undefined ? '' : row.value),
+                    row.icon || '', row.ltr !== false);
+            });
+            if (rowsWrap.childNodes.length) box.appendChild(rowsWrap);
+            if (Array.isArray(data.warnings) && data.warnings.length) box.title = data.warnings.join(' | ');
+            return;
+        }
         let isAudio = (schema.ui && schema.ui.summary === 'audio') || (typeof data.total_files === 'number');
         if (isAudio) {
             let totalFiles = Number(data.total_files || 0);
@@ -7967,6 +7994,7 @@ HTML_TEMPLATE = """
         cat.style.display = 'none';
         document.getElementById('toolModalTarget').textContent = toolTarget ? toolTarget.path : '';
         let analysisBox = document.getElementById('toolAnalysisBox');
+        analysisBox.className = 'tool-analysis';
         analysisBox.textContent = '';
         analysisBox.title = '';
         document.getElementById('toolForm').innerHTML = '';
@@ -8062,13 +8090,23 @@ HTML_TEMPLATE = """
         return 'فشل';
     }
 
-    function addToolResultRow(container, label, value) {
+    function addToolResultRow(container, label, value, icon, ltr) {
         let row = document.createElement('div');
         row.className = 'tool-result-row';
         let labelEl = document.createElement('span');
-        labelEl.textContent = label;
+        labelEl.className = 'tool-result-label';
+        if (icon && /^ico-[a-z0-9-]+$/.test(String(icon))) {
+            let iconEl = document.createElement('span');
+            iconEl.className = 'tool-result-icon';
+            iconEl.setAttribute('aria-hidden', 'true');
+            iconEl.innerHTML = spriteIcon(String(icon));
+            labelEl.appendChild(iconEl);
+        }
+        let labelText = document.createElement('span');
+        labelText.textContent = label;
+        labelEl.appendChild(labelText);
         let valueEl = document.createElement('span');
-        valueEl.className = 'tool-result-val';
+        valueEl.className = 'tool-result-val' + (ltr === false ? ' is-rtl' : '');
         valueEl.textContent = value;
         row.appendChild(labelEl);
         row.appendChild(valueEl);
@@ -8159,7 +8197,8 @@ HTML_TEMPLATE = """
                 let rowLabel = String(row.label === undefined ? '' : row.label);
                 if (hiddenRowLabels[rowLabel]) return;
                 addToolResultRow(rows, rowLabel,
-                    String(row.value === undefined ? '' : row.value));
+                    String(row.value === undefined ? '' : row.value),
+                    row.icon || '', row.ltr !== false);
             });
         } else {
             let shown = 0;

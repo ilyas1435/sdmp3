@@ -1,0 +1,13 @@
+{
+  "name": "معلومات الملف والتواريخ",
+  "icon": "ico-info",
+  "description": "يعرض بيانات الملف أو المجلد بشكل واضح: التواريخ، النوع، الحجم أو عدد العناصر.",
+  "category": "ملفات",
+  "fields": [],
+  "presets": {},
+  "ui": {
+    "summary": "metadata",
+    "action_label": "عرض البيانات",
+    "archive_mode": "file"
+  }
+}

@@ -340,6 +340,12 @@ def _is_zip_target(path):
     return os.path.isfile(path) and str(path).lower().endswith('.zip')
 
 
+def _zip_as_file(schema):
+    """A tool that inspects the archive itself opts out of automatic extraction."""
+    ui = schema.get('ui') if isinstance(schema, dict) else None
+    return isinstance(ui, dict) and ui.get('archive_mode') == 'file'
+
+
 def _natural_key(value):
     return [int(part) if part.isdecimal() else part.casefold()
             for part in re.split(r'([0-9]+)', str(value or ''))]
@@ -543,7 +549,7 @@ def analyze_tool(tool_id, root, tools_dir=None):
     temp_dir = ''
     try:
         analysis_target = target
-        if _is_zip_target(target):
+        if _is_zip_target(target) and not _zip_as_file(schema):
             temp_dir = tempfile.mkdtemp(prefix='sdmp3_tool_analyze_')
             _extract_zip(target, temp_dir)
             analysis_target = temp_dir
@@ -740,7 +746,7 @@ def start_tool_job(tool_id, root, options=None, tools_dir=None):
     """Validate and queue a plugin run; returns the initial progress snapshot."""
     schema, _raw, _json_path, py_path = _read_bundle(tool_id, tools_dir)
     target = _validate_root(root)
-    archive_target = _is_zip_target(target)
+    archive_target = _is_zip_target(target) and not _zip_as_file(schema)
     coerced = coerce_options(schema, options, strict=True)
     module = _load_module(tool_id, py_path)
     _require_module_functions(module)
@@ -865,6 +871,12 @@ def _self_test():
     assert _TOOL_WORKERS >= 1
     summaries = list_tools()
     assert any(item['id'] == 'audio_compressor' for item in summaries), summaries
+    assert any(item['id'] == 'file_metadata' for item in summaries), summaries
+    meta_schema = load_tool_schema('file_metadata')
+    assert meta_schema['fields'] == []
+    assert meta_schema['icon'] == 'ico-info'
+    assert meta_schema['ui']['summary'] == 'metadata'
+    assert meta_schema['ui']['archive_mode'] == 'file'
     schema = load_tool_schema('audio_compressor')
     assert schema['name'] == 'ضاغط ملفات MP3 الجماعي'
     assert schema['icon'] == 'ico-music'
