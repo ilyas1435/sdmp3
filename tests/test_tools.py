@@ -182,12 +182,23 @@ class ToolboxTests(unittest.TestCase):
         self.assertEqual(info['dates']['modified']['text'],
                          '2025-03-04 05:06:07')
         labels = [row['label'] for row in info['rows']]
-        self.assertEqual(labels[0], 'آخر تعديل')
+        self.assertEqual(labels[0], 'جاهزية النقل')
+        self.assertIn('آخر تعديل', labels)
+        self.assertIn('آخر وصول', labels)
+        self.assertIn('آخر تغيير', labels)
         self.assertIn('الحجم', labels)
         self.assertIn('النوع', labels)
         self.assertTrue(all(row.get('icon', '').startswith('ico-')
                             for row in info['rows']))
         self.assertTrue(all(row['value'] for row in info['rows']))
+        rows = {row['key']: row for row in info['rows']}
+        self.assertEqual(rows['modified']['portability'], 'portable')
+        self.assertEqual(rows['modified']['marker_icon'], 'ico-globe')
+        self.assertEqual(rows['changed']['portability'], 'internal')
+        self.assertEqual(rows['changed']['marker_icon'], 'ico-lock')
+        self.assertIn('portability', info)
+        self.assertIn('جاهزية النقل', rows['portability']['label'])
+        self.assertEqual(rows['portability']['key'], 'portability')
 
         folder = self.client.post('/api/tools/file_metadata/analyze',
                                   json={'path': root})

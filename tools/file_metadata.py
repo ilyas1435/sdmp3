@@ -86,6 +86,58 @@ def _date_entry(timestamp):
     }
 
 
+# How a date travels with the file / card when it is opened on another device.
+_DATE_MARKERS = {
+    'portable': {
+        'marker_icon': 'ico-globe',
+        'marker_text': 'كل الأجهزة',
+        'marker_title': 'يظهر على أي جهاز آخر (من خصائص الملف أو البيانات الداخلية).',
+    },
+    'internal': {
+        'marker_icon': 'ico-lock',
+        'marker_text': 'هذا الجهاز فقط',
+        'marker_title': 'تاريخ داخلي لنظام أندرويد، ليس داخل الملف ولا يظهر على أجهزة أخرى.',
+    },
+    'conditional': {
+        'marker_icon': 'ico-card',
+        'marker_text': 'حسب الكارت/النظام',
+        'marker_title': 'قد يظهر على بعض الأنظمة أو بطاقات الذاكرة حسب نظام الملفات.',
+    },
+}
+RECENT_DAYS = 180
+
+
+def _mark_row(row, kind):
+    info = _DATE_MARKERS.get(kind)
+    if not info:
+        return row
+    row['portability'] = kind
+    row.update(info)
+    return row
+
+
+def _parse_date_text(text):
+    """Best-effort parse of the displayed date strings for the age check."""
+    value = _safe_text(text)
+    if not value:
+        return None
+    match = re.match(
+        r'^(\d{4})(?:[-:/](\d{1,2})(?:[-:/](\d{1,2}))?)?'
+        r'(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?)?',
+        value,
+    )
+    if not match:
+        return None
+    year, month, day, hour, minute, second = match.groups()
+    try:
+        return datetime.datetime(
+            int(year), int(month or 1), int(day or 1),
+            int(hour or 0), int(minute or 0), int(second or 0),
+        )
+    except ValueError:
+        return None
+
+
 def _safe_text(value, limit=180):
     if value is None:
         return ''
@@ -813,6 +865,7 @@ def _extract_media(path, extension, probe, exif):
                                             and not is_video))
     exif = exif or {}
     date_taken = _safe_text(exif.get('date_taken'))
+    exif_date_changed = _safe_text(exif.get('date_changed'))
     if not is_image:
         date_label = 'تاريخ التسجيل'
 
@@ -914,6 +967,8 @@ def _extract_media(path, extension, probe, exif):
         seen_labels.add(label)
         has_personal = True
         row(tag_rows, 'tag_' + key, label, value, icon, ltr)
+        if key in ('date', 'year'):
+            _mark_row(tag_rows[-1], 'portable')
 
     title = _safe_text(tags.get('title') or exif.get('title'))
     if title and 'العنوان' not in seen_labels:
@@ -1033,6 +1088,9 @@ def _extract_media(path, extension, probe, exif):
         'privacy_rows': privacy_rows,
         'date_taken': date_taken,
         'date_label': date_label,
+        'exif_date_changed': (exif_date_changed
+                              if exif_date_changed and exif_date_changed != date_taken
+                              else ''),
     }
 
 
@@ -1047,12 +1105,17 @@ def _build_result(root):
     parent = os.path.dirname(path.rstrip(os.sep)) or os.sep
     extension = '' if is_dir else os.path.splitext(name)[1].lower()
 
-    # Only dates the spoof engine controls are shown. ctime/birthtime cannot
-    # be set on Linux/Android and would always expose a recent timestamp.
+    # Show every date the OS exposes so the user can verify the spoof. Each row
+    # carries an explicit marker: portable (visible on other devices), internal
+    # (this Android system only) or conditional (depends on card/filesystem).
     dates = {
         'modified': _date_entry(info.st_mtime),
         'accessed': _date_entry(info.st_atime),
+        'changed': _date_entry(info.st_ctime),
     }
+    birthtime = getattr(info, 'st_birthtime', None)
+    if birthtime:
+        dates['created'] = _date_entry(birthtime)
 
     size = int(info.st_size or 0) if not is_dir else 0
     counts = _count_children(path) if is_dir else None
@@ -1062,6 +1125,7 @@ def _build_result(root):
         'privacy_rows': [],
         'date_taken': '',
         'date_label': 'تاريخ التصوير',
+        'exif_date_changed': '',
     }
     if not is_dir:
         exif = _read_image_metadata(path, extension) if extension in IMAGE_EXTS else {}
@@ -1074,13 +1138,18 @@ def _build_result(root):
                 'text': date_text,
                 'label': media.get('date_label') or 'تاريخ التصوير',
             }
+        if media.get('exif_date_changed'):
+            dates['exif_modified'] = {
+                'timestamp': 0.0,
+                'text': media['exif_date_changed'],
+                'label': 'تاريخ التعديل (EXIF)',
+            }
 
     rows = []
-    media_extra = {}
 
-    def add_row(key, label, value, icon='', ltr=True, tone=''):
+    def add_row(key, label, value, icon='', ltr=True, tone='', portability=''):
         if not _safe_text(value):
-            return
+            return None
         item = {
             'key': key,
             'label': label,
@@ -1090,18 +1159,40 @@ def _build_result(root):
         }
         if tone:
             item['tone'] = tone
+        if portability:
+            _mark_row(item, portability)
         rows.append(item)
+        return item
 
-    add_row('modified', 'آخر تعديل', dates['modified']['text'], 'ico-clock', True)
+    # Build the date rows first (without the summary), calculate portability,
+    # then prepend the readiness row so it sits at the very top.
+    date_rows = []
+
+    def add_date_row(key, label, value, portability):
+        item = add_row(key, label, value, 'ico-clock', True, '', portability)
+        if item:
+            date_rows.append(item)
+
+    add_date_row('modified', 'آخر تعديل', dates['modified']['text'], 'portable')
     taken = dates.get('taken')
     if taken and taken.get('text'):
-        add_row('taken', taken.get('label') or 'تاريخ التصوير',
-                taken['text'], 'ico-clock', True)
-    add_row('accessed', 'آخر وصول', dates['accessed']['text'], 'ico-clock', True)
+        add_date_row('taken', taken.get('label') or 'تاريخ التصوير',
+                     taken['text'], 'portable')
+    exif_mod = dates.get('exif_modified')
+    if exif_mod and exif_mod.get('text'):
+        add_date_row('exif_modified', exif_mod.get('label') or 'تاريخ التعديل (EXIF)',
+                     exif_mod['text'], 'portable')
+    add_date_row('accessed', 'آخر وصول', dates['accessed']['text'], 'portable')
+    add_date_row('changed', 'آخر تغيير', dates['changed']['text'], 'internal')
+    created = dates.get('created')
+    if created and created.get('text'):
+        add_date_row('created', 'تاريخ الإنشاء', created['text'], 'conditional')
 
     for section in ('technical_rows', 'tag_rows', 'privacy_rows'):
         for item in media.get(section) or []:
             rows.append(dict(item))
+            if item.get('portability') in ('portable', 'conditional'):
+                date_rows.append(rows[-1])
 
     add_row('type', 'النوع', _type_label(path, is_dir, extension),
             'ico-folder' if is_dir else 'ico-file', False)
@@ -1113,6 +1204,52 @@ def _build_result(root):
                     'ico-folder', False)
     else:
         add_row('size', 'الحجم', _format_size(size), 'ico-info', False)
+
+    # Portability check: only dates visible elsewhere count. ctime (internal)
+    # is shown for verification but never treated as a transport date.
+    now = datetime.datetime.now()
+    threshold = now - datetime.timedelta(days=RECENT_DAYS)
+    recent = []
+    newest = None
+    for item in date_rows:
+        if item.get('portability') not in ('portable', 'conditional'):
+            continue
+        parsed = _parse_date_text(item.get('value'))
+        if parsed is None:
+            continue
+        if newest is None or parsed > newest:
+            newest = parsed
+        if parsed >= threshold:
+            recent.append(item)
+    if recent:
+        names = '، '.join([
+            '{} ({})'.format(item['label'], item['value'])
+            for item in recent[:2]
+        ])
+        if len(recent) > 2:
+            names += '…'
+        ready = False
+        message = 'تنبيه: يوجد تاريخ حديث قد يظهر على جهاز آخر: ' + names
+        summary_tone = 'warn'
+        summary_icon = 'ico-alert'
+    else:
+        ready = True
+        if newest is not None:
+            message = 'جاهز للنقل — كل التواريخ الظاهرة للأجهزة الأخرى قديمة ({})'.format(
+                newest.year)
+        else:
+            message = 'جاهز للنقل — لا توجد تواريخ خارجية حديثة'
+        summary_tone = 'ok'
+        summary_icon = 'ico-shield'
+    summary_row = {
+        'key': 'portability',
+        'label': 'جاهزية النقل',
+        'value': message,
+        'icon': summary_icon,
+        'ltr': False,
+        'tone': summary_tone,
+    }
+    rows.insert(0, summary_row)
 
     # Opening files / ffprobe / scandir can bump atime on some mounts (and the
     # metadata viewer must never make a spoofed file look recently accessed).
@@ -1126,6 +1263,15 @@ def _build_result(root):
 
     kind = 'folder' if is_dir else 'file'
     title = 'معلومات المجلد' if is_dir else 'معلومات الملف'
+    portability = {
+        'ready': ready,
+        'recent': [
+            {'key': item['key'], 'label': item['label'], 'value': item['value']}
+            for item in recent
+        ],
+        'newest_external_year': newest.year if newest is not None else None,
+        'message': message,
+    }
     return {
         'kind': kind,
         'name': name,
@@ -1137,6 +1283,7 @@ def _build_result(root):
         'file_count': counts[0] if counts else 0,
         'folder_count': counts[1] if counts else 0,
         'dates': dates,
+        'portability': portability,
         'media': {
             'date_taken': media.get('date_taken') or '',
             'rows': (media.get('technical_rows') or [])

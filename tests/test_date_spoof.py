@@ -176,7 +176,7 @@ class DateSpoofTests(unittest.TestCase):
         self.assertIn(b'D:2023050607', pdf)
         self.assertEqual(len(pdf), len(files['doc.pdf']))
 
-    def test_metadata_viewer_hides_unsettable_dates_and_keeps_old_times(self):
+    def test_metadata_viewer_shows_all_dates_with_portability_markers(self):
         path = os.path.join(self.tmp, 'photo.jpg')
         with open(path, 'wb') as handle:
             handle.write(_jpeg_fixture())
@@ -186,26 +186,68 @@ class DateSpoofTests(unittest.TestCase):
 
         info = meta_tool.analyze(path)
         keys = [row['key'] for row in info['rows']]
-        self.assertNotIn('changed', keys)
-        self.assertNotIn('created', keys)
-        self.assertNotIn('changed', info['dates'])
-        self.assertNotIn('created', info['dates'])
+        self.assertEqual(keys[0], 'portability')
+        self.assertIn('modified', keys)
+        self.assertIn('accessed', keys)
+        self.assertIn('changed', keys)
+        self.assertIn('taken', keys)
+        self.assertIn('changed', info['dates'])
         labels = [row['label'] for row in info['rows']]
-        self.assertNotIn('آخر تغيير', labels)
-        self.assertNotIn('تاريخ الإنشاء', labels)
-        for row in info['rows']:
-            self.assertNotIn('2026', row['value'])
-            self.assertNotIn('2025', row['value'])
-            self.assertNotIn('2024', row['value'])
+        self.assertIn('آخر تعديل', labels)
+        self.assertIn('آخر وصول', labels)
+        self.assertIn('آخر تغيير', labels)
+        if hasattr(before, 'st_birthtime') and before.st_birthtime:
+            self.assertIn('created', keys)
+            created_row = [r for r in info['rows'] if r['key'] == 'created'][0]
+            self.assertEqual(created_row['portability'], 'conditional')
+            self.assertEqual(created_row['marker_icon'], 'ico-card')
+
+        rows_by_key = {row['key']: row for row in info['rows']}
+        self.assertEqual(rows_by_key['modified']['portability'], 'portable')
+        self.assertEqual(rows_by_key['modified']['marker_icon'], 'ico-globe')
+        self.assertEqual(rows_by_key['modified']['marker_text'], 'كل الأجهزة')
+        self.assertEqual(rows_by_key['accessed']['portability'], 'portable')
+        self.assertEqual(rows_by_key['taken']['portability'], 'portable')
+        self.assertEqual(rows_by_key['changed']['portability'], 'internal')
+        self.assertEqual(rows_by_key['changed']['marker_icon'], 'ico-lock')
+        self.assertEqual(rows_by_key['changed']['marker_text'], 'هذا الجهاز فقط')
+        for key in ('modified', 'accessed', 'taken'):
+            for year in ('2024', '2025', '2026'):
+                self.assertNotIn(year, rows_by_key[key]['value'])
+
+        summary = rows_by_key['portability']
+        self.assertEqual(summary['tone'], 'ok')
+        self.assertIn('جاهز للنقل', summary['value'])
+        self.assertIn('2023', summary['value'])
+        self.assertTrue(info['portability']['ready'])
+        self.assertEqual(info['portability']['recent'], [])
+        self.assertEqual(info['portability']['newest_external_year'], 2023)
+
         after = os.stat(path)
         self.assertEqual(after.st_atime_ns, before.st_atime_ns)
         self.assertEqual(after.st_mtime_ns, before.st_mtime_ns)
 
         folder = meta_tool.analyze(self.tmp)
-        folder_labels = [row['label'] for row in folder['rows']]
-        self.assertNotIn('آخر تغيير', folder_labels)
-        self.assertNotIn('تاريخ الإنشاء', folder_labels)
-        self.assertEqual(os.stat(self.tmp).st_atime_ns, os.stat(self.tmp).st_atime_ns)
+        self.assertTrue(folder['portability']['ready'])
+        self.assertIn('changed', [row['key'] for row in folder['rows']])
+        self.assertIn('جاهز للنقل', folder['rows'][0]['value'])
+
+    def test_metadata_viewer_warns_when_an_external_date_is_recent(self):
+        path = os.path.join(self.tmp, 'recent.txt')
+        with open(path, 'w', encoding='utf-8') as handle:
+            handle.write('fresh')
+        info = meta_tool.analyze(path)
+        self.assertFalse(info['portability']['ready'])
+        recent_keys = [item['key'] for item in info['portability']['recent']]
+        self.assertIn('modified', recent_keys)
+        summary = info['rows'][0]
+        self.assertEqual(summary['key'], 'portability')
+        self.assertEqual(summary['tone'], 'warn')
+        self.assertIn('تاريخ حديث', summary['value'])
+        self.assertIn('آخر تعديل', summary['value'])
+        changed = [row for row in info['rows'] if row['key'] == 'changed'][0]
+        self.assertEqual(changed['portability'], 'internal')
+        self.assertNotIn('changed', recent_keys)
 
     def test_scrub_skips_unknown_and_small_files_without_error(self):
         path = os.path.join(self.tmp, 'plain.txt')

@@ -4505,6 +4505,11 @@ HTML_TEMPLATE = """
         .tool-result-icon svg { width:13px; height:13px; }
         .tool-result-row .tool-result-val { color:var(--text); font-family:var(--num-font); font-weight:600; direction:ltr; text-align:end; overflow-wrap:anywhere; }
         .tool-result-row .tool-result-val.is-rtl { font-family:inherit; direction:rtl; }
+        .tool-result-badge { display:inline-flex; align-items:center; gap:3px; padding:1px 5px; border-radius:6px; border:1px solid var(--field-line); background:var(--field); color:var(--text-muted); font-size:calc(10px * var(--font-scale)); white-space:nowrap; flex:0 0 auto; }
+        .tool-result-badge svg { width:11px; height:11px; }
+        .tool-result-badge.is-portable { color:var(--success); border-color:var(--ok-line); background:var(--ok-soft); }
+        .tool-result-badge.is-internal { color:var(--text-muted); }
+        .tool-result-badge.is-conditional { color:var(--warning); border-color:var(--warning-line); background:var(--warning-soft); }
         .tool-result-row.is-warn .tool-result-icon { background:var(--warning-soft); border-color:var(--warning-line); color:var(--warning); }
         .tool-result-row.is-warn .tool-result-val { color:var(--warning); }
         .tool-result-row.is-ok .tool-result-icon { background:var(--ok-soft); border-color:var(--ok-line); color:var(--success); }
@@ -4555,6 +4560,8 @@ HTML_TEMPLATE = """
     <symbol id="ico-spark" viewBox="0 0 24 24"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"></path><path d="M18 16.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z"></path></symbol>
     <symbol id="ico-index" viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="2"></rect><circle cx="8.2" cy="7.6" r="1.3"></circle><line x1="11.6" y1="7.6" x2="17" y2="7.6"></line><line x1="7" y1="12.2" x2="17" y2="12.2"></line><line x1="7" y1="16.4" x2="13.5" y2="16.4"></line></symbol>
     <symbol id="ico-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"></circle><polyline points="12 7 12 12 16 14"></polyline></symbol>
+    <symbol id="ico-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"></circle><line x1="3" y1="12" x2="21" y2="12"></line><path d="M12 3a14 14 0 0 1 0 18"></path><path d="M12 3a14 14 0 0 0 0 18"></path></symbol>
+    <symbol id="ico-lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="10" rx="2"></rect><path d="M8 10V7a4 4 0 0 1 8 0v3"></path><circle cx="12" cy="15" r="1.2"></circle></symbol>
     <symbol id="ico-bolt" viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></symbol>
     <symbol id="ico-bell" viewBox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"></path><path d="M10 21h4"></path></symbol>
     <symbol id="ico-sound" viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9z"></path><path d="M16 9a4 4 0 0 1 0 6"></path><path d="M18.5 6.5a8 8 0 0 1 0 11"></path></symbol>
@@ -7820,7 +7827,8 @@ HTML_TEMPLATE = """
                 addToolResultRow(rowsWrap,
                     String(row.label === undefined ? '' : row.label),
                     String(row.value === undefined ? '' : row.value),
-                    row.icon || '', row.ltr !== false, row.tone || '');
+                    row.icon || '', row.ltr !== false, row.tone || '',
+                    toolRowMarker(row));
             });
             if (rowsWrap.childNodes.length) box.appendChild(rowsWrap);
             if (Array.isArray(data.warnings) && data.warnings.length) box.title = data.warnings.join(' | ');
@@ -8101,7 +8109,18 @@ HTML_TEMPLATE = """
         return 'فشل';
     }
 
-    function addToolResultRow(container, label, value, icon, ltr, tone) {
+    function toolRowMarker(row) {
+        if (!row || typeof row !== 'object') return null;
+        if (!row.marker_icon && !row.marker_text) return null;
+        return {
+            icon: row.marker_icon || '',
+            text: row.marker_text || '',
+            title: row.marker_title || '',
+            kind: row.portability || ''
+        };
+    }
+
+    function addToolResultRow(container, label, value, icon, ltr, tone, marker) {
         let row = document.createElement('div');
         row.className = 'tool-result-row' + (tone === 'warn' ? ' is-warn' : (tone === 'ok' ? ' is-ok' : ''));
         let labelEl = document.createElement('span');
@@ -8116,6 +8135,25 @@ HTML_TEMPLATE = """
         let labelText = document.createElement('span');
         labelText.textContent = label;
         labelEl.appendChild(labelText);
+        if (marker && (marker.icon || marker.text)) {
+            let badge = document.createElement('span');
+            badge.className = 'tool-result-badge' +
+                (marker.kind && /^[a-z]+$/.test(marker.kind) ? ' is-' + marker.kind : '');
+            if (marker.title) badge.title = marker.title;
+            if (marker.icon && /^ico-[a-z0-9-]+$/.test(String(marker.icon))) {
+                let badgeIcon = document.createElement('span');
+                badgeIcon.className = 'tool-result-badge-icon';
+                badgeIcon.setAttribute('aria-hidden', 'true');
+                badgeIcon.innerHTML = spriteIcon(String(marker.icon));
+                badge.appendChild(badgeIcon);
+            }
+            if (marker.text) {
+                let badgeText = document.createElement('span');
+                badgeText.textContent = marker.text;
+                badge.appendChild(badgeText);
+            }
+            labelEl.appendChild(badge);
+        }
         let valueEl = document.createElement('span');
         valueEl.className = 'tool-result-val' + (ltr === false ? ' is-rtl' : '');
         valueEl.textContent = value;
@@ -8209,7 +8247,8 @@ HTML_TEMPLATE = """
                 if (hiddenRowLabels[rowLabel]) return;
                 addToolResultRow(rows, rowLabel,
                     String(row.value === undefined ? '' : row.value),
-                    row.icon || '', row.ltr !== false, row.tone || '');
+                    row.icon || '', row.ltr !== false, row.tone || '',
+                    toolRowMarker(row));
             });
         } else {
             let shown = 0;

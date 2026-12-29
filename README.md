@@ -59,6 +59,7 @@
 
 ### 🕓 Timestamp Spoofing
 - 🗓️ **This spoof mode** — obfuscate last-modified/last-accessed dates of all files & folders, and scrub embedded metadata dates (EXIF/XMP, PNG, ID3, MP4, FLAC, WAV, PDF) to the same old date — whole destination, or the entire storage if destination is empty.
+- 🔎 **Metadata viewer** (صندوق الأدوات › معلومات الملف والتواريخ) — reads all available dates (modified, accessed, internal change time, embedded EXIF/recording dates) and marks each date as visible on every device, this device only, or depending on the card/OS, with a portability summary warning if any externally visible date is recent.
 - ⚙️ **Automatic after every copy** — enable «تمويه تواريخ كل الوجهة تلقائياً بعد النسخ» in الإعدادات › عام. It spoofs the **whole destination** inside the copy worker, after verification, skipping your selected sources, protected folders and symlinks — and it still runs if Chrome was closed. Failures keep the copy successful and show a calm warning.
 - 🎲 **Randomised start date** — auto-generates a random timestamp inside **2023**.
 - 🛡️ **Bottom-up traversal** — children are processed before parents so parents' timestamps aren't reset by their own edits.
