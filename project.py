@@ -4500,6 +4500,9 @@ HTML_TEMPLATE = """
         .tool-result-icon svg { width:13px; height:13px; }
         .tool-result-row .tool-result-val { color:var(--text); font-family:var(--num-font); font-weight:600; direction:ltr; text-align:end; overflow-wrap:anywhere; }
         .tool-result-row .tool-result-val.is-rtl { font-family:inherit; direction:rtl; }
+        .tool-result-row.is-warn .tool-result-icon { background:var(--warning-soft); border-color:var(--warning-line); color:var(--warning); }
+        .tool-result-row.is-warn .tool-result-val { color:var(--warning); }
+        .tool-result-row.is-ok .tool-result-icon { background:var(--ok-soft); border-color:var(--ok-line); color:var(--success); }
         @media (max-width: 400px) {
             .tool-field { padding:8px 8px 9px; }
             .tool-field-label { font-size:calc(11px * var(--font-scale)); gap:5px; }
@@ -7812,7 +7815,7 @@ HTML_TEMPLATE = """
                 addToolResultRow(rowsWrap,
                     String(row.label === undefined ? '' : row.label),
                     String(row.value === undefined ? '' : row.value),
-                    row.icon || '', row.ltr !== false);
+                    row.icon || '', row.ltr !== false, row.tone || '');
             });
             if (rowsWrap.childNodes.length) box.appendChild(rowsWrap);
             if (Array.isArray(data.warnings) && data.warnings.length) box.title = data.warnings.join(' | ');
@@ -8003,6 +8006,7 @@ HTML_TEMPLATE = """
         estimator.classList.remove('is-over', 'is-neutral');
         estimator.textContent = '';
         let runBtn = document.getElementById('toolRunBtn');
+        runBtn.style.display = '';
         runBtn.disabled = true;
         runBtn.textContent = 'تشغيل';
         bringModalToFront('toolModal');
@@ -8011,6 +8015,8 @@ HTML_TEMPLATE = """
             if (seq !== toolAnalyzeSeq) return;
             if (!toolTarget) throw new Error('لم يتم تحديد مجلد أو ملف');
             activeToolSchema = schema;
+            let analyzeOnly = !!(schema.ui && schema.ui.analyze_only);
+            runBtn.style.display = analyzeOnly ? 'none' : '';
             renderToolHeader(schema);
             renderToolFields(schema);
             analysisBox.innerHTML = '<div class="tool-empty">جاري تحليل العنصر…</div>';
@@ -8090,9 +8096,9 @@ HTML_TEMPLATE = """
         return 'فشل';
     }
 
-    function addToolResultRow(container, label, value, icon, ltr) {
+    function addToolResultRow(container, label, value, icon, ltr, tone) {
         let row = document.createElement('div');
-        row.className = 'tool-result-row';
+        row.className = 'tool-result-row' + (tone === 'warn' ? ' is-warn' : (tone === 'ok' ? ' is-ok' : ''));
         let labelEl = document.createElement('span');
         labelEl.className = 'tool-result-label';
         if (icon && /^ico-[a-z0-9-]+$/.test(String(icon))) {
@@ -8198,7 +8204,7 @@ HTML_TEMPLATE = """
                 if (hiddenRowLabels[rowLabel]) return;
                 addToolResultRow(rows, rowLabel,
                     String(row.value === undefined ? '' : row.value),
-                    row.icon || '', row.ltr !== false);
+                    row.icon || '', row.ltr !== false, row.tone || '');
             });
         } else {
             let shown = 0;
@@ -8438,6 +8444,7 @@ HTML_TEMPLATE = """
 
     function startActiveTool() {
         if (toolRunning || !activeToolSchema || !toolTarget) return;
+        if (activeToolSchema.ui && activeToolSchema.ui.analyze_only) return;
         flushPendingToolPresetSave();
         let schema = activeToolSchema;
         let target = {path: toolTarget.path, name: toolTarget.name, mode: toolTarget.mode};
@@ -8954,7 +8961,7 @@ HTML_TEMPLATE = """
             let div = document.createElement('div');
             div.className = 'item-row picker-file-row';
             div.dataset.path = item.path;
-            div.innerHTML = `<div class="item-name">${fileIcon(item.name)} <span></span></div><span class="file-size"></span>${rowActionsHtml(item.path, item.name, false)}`;
+            div.innerHTML = `<div class="item-name">${fileIcon(item.name)} <span></span></div><span class="file-size"></span>${rowActionsHtml(item.path, item.name, false, {showTools: true})}`;
             div.querySelector('.item-name span').textContent = item.name;
             div.querySelector('.file-size').textContent = formatBytes(item.size);
             tree.appendChild(div);

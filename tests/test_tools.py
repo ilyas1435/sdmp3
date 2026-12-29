@@ -83,7 +83,7 @@ class ToolboxTests(unittest.TestCase):
         self.assertEqual(meta_schema['fields'], [])
         self.assertEqual(meta_schema['presets'], {})
         self.assertEqual(meta_schema['ui']['summary'], 'metadata')
-        self.assertEqual(meta_schema['ui']['action_label'], 'عرض البيانات')
+        self.assertTrue(meta_schema['ui']['analyze_only'])
 
         schema = self.client.get('/api/tools/audio_compressor').get_json()
         self.assertEqual(schema['presets'], {
@@ -212,6 +212,97 @@ class ToolboxTests(unittest.TestCase):
         missing = self.client.post('/api/tools/file_metadata/analyze',
                                    json={'path': os.path.join(self.tmp, 'nope')})
         self.assertEqual(missing.status_code, 400)
+
+    def test_metadata_audio_reports_technical_fields(self):
+        import shutil
+        import wave
+        if not shutil.which('ffprobe'):
+            self.skipTest('ffprobe not installed')
+        path = os.path.join(self.tmp, 'صوت.wav')
+        with wave.open(path, 'wb') as handle:
+            handle.setnchannels(1)
+            handle.setsampwidth(2)
+            handle.setframerate(8000)
+            handle.writeframes(b'\x00\x00' * 8000)
+        response = self.client.post('/api/tools/file_metadata/analyze',
+                                    json={'path': path})
+        self.assertEqual(response.status_code, 200, response.get_json())
+        info = response.get_json()
+        rows = {row['key']: row for row in info['rows']}
+        self.assertEqual(rows['sample_rate']['value'], '8000 Hz')
+        self.assertEqual(rows['channels']['value'], '1 (مونو)')
+        self.assertEqual(rows['duration']['value'], '0:01')
+        self.assertIn('kbps', rows['bitrate']['value'])
+        self.assertEqual(rows['privacy']['value'],
+                         'لا توجد بيانات موقع أو جهاز ظاهرة')
+        self.assertEqual(rows['privacy']['tone'], 'ok')
+
+    def test_metadata_exif_reports_device_location_and_privacy(self):
+        import struct as st
+
+        def entry(tag, typ, count, raw):
+            return st.pack('<HHI', tag, typ, count) + raw
+
+        def inline_long(value):
+            return st.pack('<I', value)
+
+        make = b'Samsung\x00'
+        model = b'SM-G991B\x00'
+        software = b'Android 14\x00'
+        date_time = b'2025:03:04 05:06:07\x00'
+        lat = [24, 42, 48]
+        lon = [46, 40, 12]
+        lat_raw = b''.join(st.pack('<II', value, 1) for value in lat)
+        lon_raw = b''.join(st.pack('<II', value, 1) for value in lon)
+        ifd0 = [
+            entry(0x010F, 2, len(make), st.pack('<I', 182)),
+            entry(0x0110, 2, len(model), st.pack('<I', 190)),
+            entry(0x0131, 2, len(software), st.pack('<I', 199)),
+            entry(0x0132, 2, len(date_time), st.pack('<I', 210)),
+            entry(0x8769, 4, 1, inline_long(86)),
+            entry(0x8825, 4, 1, inline_long(128)),
+        ]
+        exif_ifd = [
+            entry(0x9003, 2, len(date_time), st.pack('<I', 230)),
+            entry(0xA002, 4, 1, inline_long(4000)),
+            entry(0xA003, 4, 1, inline_long(3000)),
+        ]
+        gps_ifd = [
+            entry(0x0001, 2, 2, b'N\x00\x00\x00'),
+            entry(0x0002, 5, 3, st.pack('<I', 250)),
+            entry(0x0003, 2, 2, b'E\x00\x00\x00'),
+            entry(0x0004, 5, 3, st.pack('<I', 274)),
+        ]
+        def pack_ifd(items):
+            return (st.pack('<H', len(items))
+                    + b''.join(items)
+                    + st.pack('<I', 0))
+        tiff = (b'II*\x00\x08\x00\x00\x00'
+                + pack_ifd(ifd0) + pack_ifd(exif_ifd) + pack_ifd(gps_ifd)
+                + make + model + software + date_time + date_time
+                + lat_raw + lon_raw)
+        self.assertEqual(len(tiff), 298)
+        payload = b'Exif\x00\x00' + tiff
+        jpeg = (b'\xff\xd8\xff\xe1'
+                + st.pack('>H', len(payload) + 2) + payload + b'\xff\xd9')
+        path = os.path.join(self.tmp, 'صورة.jpg')
+        with open(path, 'wb') as handle:
+            handle.write(jpeg)
+        response = self.client.post('/api/tools/file_metadata/analyze',
+                                    json={'path': path})
+        self.assertEqual(response.status_code, 200, response.get_json())
+        info = response.get_json()
+        rows = {row['key']: row for row in info['rows']}
+        self.assertEqual(rows['taken']['value'], '2025-03-04 05:06:07')
+        self.assertEqual(rows['dimensions']['value'], '4000 × 3000')
+        self.assertEqual(rows['device']['value'], 'Samsung SM-G991B')
+        self.assertEqual(rows['software']['value'], 'Android 14')
+        self.assertEqual(rows['gps']['value'],
+                         '24.713333° N, 46.670000° E')
+        self.assertEqual(rows['privacy']['tone'], 'warn')
+        self.assertIn('موقع جغرافي', rows['privacy']['value'])
+        self.assertIn('بيانات جهاز/كاميرا', rows['privacy']['value'])
+        self.assertEqual(info['media']['date_taken'], '2025-03-04 05:06:07')
 
     def test_metadata_tool_treats_zip_as_file_without_extracting(self):
         archive = os.path.join(self.tmp, 'بيانات.zip')

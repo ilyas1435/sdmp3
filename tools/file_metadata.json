@@ -1,13 +1,13 @@
 {
   "name": "معلومات الملف والتواريخ",
   "icon": "ico-info",
-  "description": "يعرض بيانات الملف أو المجلد بشكل واضح: التواريخ، النوع، الحجم أو عدد العناصر.",
+  "description": "يعرض بيانات الملف أو المجلد: التواريخ، خصائص الصوت (kbps، Hz، مونو/ستيريو)، أبعاد الصورة، وسوم الجهاز والبرنامج والموقع للخصوصية.",
   "category": "ملفات",
   "fields": [],
   "presets": {},
   "ui": {
     "summary": "metadata",
-    "action_label": "عرض البيانات",
-    "archive_mode": "file"
+    "archive_mode": "file",
+    "analyze_only": true
   }
 }
