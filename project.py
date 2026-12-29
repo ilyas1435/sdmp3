@@ -54,6 +54,7 @@ from sdmp3_tools import (list_tools, load_tool_schema, analyze_tool,
                          start_tool_job, get_tool_progress, cancel_tool_job,
                          save_presets,
                          ToolError, ToolBusyError, ToolNotFoundError)
+from sdmp3_date_spoof import scrub_metadata_dates
 
 try:
     import edge_tts
@@ -962,6 +963,8 @@ def spoof_tree(dest_path, start_ts, on_progress=None, cancelled=None, skip_roots
                 p = os.path.join(root, name)
                 if on_progress is not None:
                     on_progress(p)
+                if os.path.isfile(p) and not os.path.islink(p):
+                    scrub_metadata_dates(p, current)
                 if apply_spoof_time(p, current):
                     current += 60
                     done += 1
@@ -973,6 +976,8 @@ def spoof_tree(dest_path, start_ts, on_progress=None, cancelled=None, skip_roots
                 return done, None
             if on_progress is not None:
                 on_progress(dest_path)
+            if os.path.isfile(dest_path) and not os.path.islink(dest_path):
+                scrub_metadata_dates(dest_path, current)
             if apply_spoof_time(dest_path, current):
                 done += 1
         return done, None
@@ -14977,7 +14982,9 @@ def tts_thread_task(index_text, voice, rate, out_name, chunk_size, obfuscate=Fal
                       file='جاري تمويه تاريخ ملف الفهرس الصوتي...')
             spoof_total = 1
             try:
-                if apply_spoof_time(final_path, random_spoof_timestamp()):
+                spoof_ts = random_spoof_timestamp()
+                scrub_metadata_dates(final_path, spoof_ts)
+                if apply_spoof_time(final_path, spoof_ts):
                     spoof_done = 1
                 else:
                     spoof_error = 'تعذر تمويه تاريخ ملف الفهرس المحفوظ في الوجهة.'

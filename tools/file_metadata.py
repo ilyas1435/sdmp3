@@ -1047,14 +1047,12 @@ def _build_result(root):
     parent = os.path.dirname(path.rstrip(os.sep)) or os.sep
     extension = '' if is_dir else os.path.splitext(name)[1].lower()
 
+    # Only dates the spoof engine controls are shown. ctime/birthtime cannot
+    # be set on Linux/Android and would always expose a recent timestamp.
     dates = {
         'modified': _date_entry(info.st_mtime),
         'accessed': _date_entry(info.st_atime),
-        'changed': _date_entry(info.st_ctime),
     }
-    birthtime = getattr(info, 'st_birthtime', None)
-    if birthtime:
-        dates['created'] = _date_entry(birthtime)
 
     size = int(info.st_size or 0) if not is_dir else 0
     counts = _count_children(path) if is_dir else None
@@ -1100,10 +1098,6 @@ def _build_result(root):
         add_row('taken', taken.get('label') or 'تاريخ التصوير',
                 taken['text'], 'ico-clock', True)
     add_row('accessed', 'آخر وصول', dates['accessed']['text'], 'ico-clock', True)
-    add_row('changed', 'آخر تغيير', dates['changed']['text'], 'ico-clock', True)
-    if dates.get('created'):
-        add_row('created', 'تاريخ الإنشاء', dates['created']['text'],
-                'ico-clock', True)
 
     for section in ('technical_rows', 'tag_rows', 'privacy_rows'):
         for item in media.get(section) or []:
@@ -1119,6 +1113,16 @@ def _build_result(root):
                     'ico-folder', False)
     else:
         add_row('size', 'الحجم', _format_size(size), 'ico-info', False)
+
+    # Opening files / ffprobe / scandir can bump atime on some mounts (and the
+    # metadata viewer must never make a spoofed file look recently accessed).
+    try:
+        current = os.stat(path)
+        if (current.st_atime_ns != info.st_atime_ns
+                or current.st_mtime_ns != info.st_mtime_ns):
+            os.utime(path, ns=(info.st_atime_ns, info.st_mtime_ns))
+    except OSError:
+        pass
 
     kind = 'folder' if is_dir else 'file'
     title = 'معلومات المجلد' if is_dir else 'معلومات الملف'
