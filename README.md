@@ -65,7 +65,7 @@
 - 🎲 **Randomised start date** — auto-generates a random timestamp inside **2023**.
 - 🛡️ **Bottom-up traversal** — children are processed before parents so parents' timestamps aren't reset by their own edits.
 
-- 🩺 **MP3 damage checker** (صندوق الأدوات › فاحص ملفات MP3 التالفة) — scans a folder or a single MP3, lists every damaged/truncated file with the reason, and offers a one-tap «حذف التالف» button that only removes files that still fail validation.
+- 🩺 **MP3 damage checker** (صندوق الأدوات › فاحص ملفات MP3 التالفة) — fast default scan checks the start, middle samples and exact ending frame of each MP3 (a «فحص عميق» switch walks every frame), lists every damaged/truncated file with the reason, and offers a one-tap «حذف التالف» button that only removes files that still fail validation.
 
 ### 🚫 Delete Support
 - 🗑️ **Force-delete** — remove files/folders directly from the browser, with a background worker, a sweeping progress bar and a running "deleted N" count.

@@ -8,7 +8,12 @@ delete_files(root, files) deletes damaged MP3 files after re-checking them
 import os
 import stat as stat_module
 
-_CHUNK = 512 * 1024
+_CHUNK = 2 * 1024 * 1024
+_FIND_CHUNK = 64 * 1024
+_FAST_FIRST = 64 * 1024
+_FAST_TAIL = 128 * 1024
+_FAST_MID = 16 * 1024
+_FAST_FULL_LIMIT = 512 * 1024
 _BITRATES = {
     (3, 1): [0, 32, 64, 96, 128, 160, 192, 224, 256, 288, 320, 352, 384, 416, 448],
     (3, 2): [0, 32, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384],
@@ -42,7 +47,12 @@ def parse_frame_header(header):
     """Return MPEG audio frame info, or None for an invalid header."""
     if len(header) < 4:
         return None
-    b0, b1, b2, b3 = header[0], header[1], header[2], header[3]
+    return _parse_frame_at(header, 0)
+
+
+def _parse_frame_at(buf, offset):
+    """Same parser as parse_frame_header but reads 4 bytes in place (no slice)."""
+    b0, b1, b2, b3 = buf[offset], buf[offset + 1], buf[offset + 2], buf[offset + 3]
     if b0 != 0xFF or (b1 & 0xE0) != 0xE0:
         return None
     version = (b1 >> 3) & 0x03
@@ -103,22 +113,22 @@ def _find_first_frame(fh, start, end):
     if end - start < 4:
         return None
     fh.seek(start)
-    window = fh.read(min(_CHUNK, end - start))
+    window = fh.read(min(_FIND_CHUNK, end - start))
     base = start
     while True:
         limit = len(window)
         pos = 0
         while pos + 4 <= limit:
             if window[pos] == 0xFF:
-                info = parse_frame_header(window[pos:pos + 4])
+                info = _parse_frame_at(window, pos)
                 if info:
                     nxt = pos + info['frame_len']
                     if nxt == len(window) and base + nxt < end:
                         need = min(len(window), nxt + 4)
                         fh.seek(base)
-                        window = fh.read(need) if need <= _CHUNK else window
+                        window = fh.read(need) if need <= _FIND_CHUNK else window
                     if nxt + 4 <= len(window):
-                        info2 = parse_frame_header(window[nxt:nxt + 4])
+                        info2 = _parse_frame_at(window, nxt)
                         if (info2 and info2['version'] == info['version'] and
                                 info2['layer'] == info['layer'] and
                                 info2['sample_rate'] == info['sample_rate']):
@@ -128,17 +138,122 @@ def _find_first_frame(fh, start, end):
             pos += 1
         if base + len(window) >= end:
             return None
-        # Keep the last 3 bytes for a header spanning the boundary.
         base += max(1, len(window) - 3)
         fh.seek(base)
-        more = fh.read(min(_CHUNK, end - base))
+        more = fh.read(min(_FIND_CHUNK, end - base))
         if not more:
             return None
         window = window[-3:] + more
 
 
-def check_mp3(path):
-    """Return (ok, reason_code, reason_text, frame_count)."""
+def _same_props(info, first_info):
+    return (info['version'] == first_info['version'] and
+            info['layer'] == first_info['layer'] and
+            info['sample_rate'] == first_info['sample_rate'])
+
+
+def _walk_partial(fh, start, stop, end, first_info):
+    """Validate a contiguous frame chain from start until cursor >= stop."""
+    cursor = start
+    frames = 0
+    fh.seek(cursor)
+    window = b''
+    base = cursor
+    while cursor < stop:
+        off = cursor - base
+        if off + 4 > len(window):
+            if cursor + 4 > end:
+                return False, 'truncated', 'إطار MP3 الأخير مقطوع', frames
+            fh.seek(cursor)
+            window = fh.read(min(_CHUNK, end - cursor))
+            base = cursor
+            off = 0
+            if len(window) < 4:
+                return False, 'truncated', 'إطار MP3 الأخير مقطوع', frames
+        info = _parse_frame_at(window, off)
+        if not info:
+            return False, 'bad_frame', 'ترويسة إطار MP3 غير صالحة عند {}'.format(frames + 1), frames
+        if not _same_props(info, first_info):
+            return False, 'inconsistent', 'خصائص الإطارات غير متسقة', frames
+        flen = info['frame_len']
+        if cursor + flen > end:
+            return False, 'truncated', 'إطار MP3 الأخير مقطوع', frames
+        frames += 1
+        cursor += flen
+        if off + flen > len(window) and cursor < end:
+            base = cursor
+            window = b''
+    return True, '', '', frames
+
+
+def _tail_chain_ok(fh, start, end, first_info):
+    """The MP3 must end exactly on a valid frame boundary."""
+    win_start = max(start, end - _FAST_TAIL)
+    fh.seek(win_start)
+    data = fh.read(end - win_start)
+    n = len(data)
+    attempts = 0
+    pos = 0
+    while pos + 8 <= n:
+        if data[pos] == 0xFF:
+            info = _parse_frame_at(data, pos)
+            if info and _same_props(info, first_info):
+                cur = pos
+                ok = True
+                while cur < n:
+                    if cur + 4 > n:
+                        ok = False
+                        break
+                    inf = _parse_frame_at(data, cur)
+                    if not inf or not _same_props(inf, first_info):
+                        ok = False
+                        break
+                    flen = inf['frame_len']
+                    if cur + flen > n:
+                        ok = False
+                        break
+                    cur += flen
+                if ok and cur == n:
+                    return True
+                attempts += 1
+                if attempts > 64:
+                    return False
+        pos += 1
+    return False
+
+
+def _middle_sample_ok(fh, start, end, first_info):
+    span = end - start
+    for frac in (0.34, 0.67):
+        pos = start + int(span * frac)
+        fh.seek(pos)
+        chunk = fh.read(min(_FAST_MID, end - pos))
+        if len(chunk) < 8:
+            continue
+        found = False
+        for off in range(0, len(chunk) - 8):
+            if chunk[off] != 0xFF:
+                continue
+            info = _parse_frame_at(chunk, off)
+            if not info or not _same_props(info, first_info):
+                continue
+            nxt = off + info['frame_len']
+            if nxt + 4 <= len(chunk):
+                info2 = _parse_frame_at(chunk, nxt)
+                if info2 and _same_props(info2, first_info):
+                    found = True
+                    break
+        if not found:
+            return False
+    return True
+
+
+def check_mp3(path, deep=True):
+    """Return (ok, reason_code, reason_text, frame_count).
+
+    deep=False checks the start, middle samples and exact end boundary in O(1)
+    reads; deep=True walks every frame in the file.
+    """
     try:
         st = os.stat(path)
     except OSError:
@@ -187,9 +302,22 @@ def check_mp3(path):
             if leading > 4096:
                 return False, 'junk', 'بيانات غير صالحة قبل بداية الصوت', 0
 
+        if not deep and (end - start) > _FAST_FULL_LIMIT:
+            first_stop = min(end, first_pos + _FAST_FIRST)
+            ok, code, reason, frames = _walk_partial(
+                fh, first_pos, first_stop, end, first_info)
+            if not ok:
+                return False, code, reason, frames
+            if not _tail_chain_ok(fh, first_pos, end, first_info):
+                # Distinguish a cut last frame from garbage in the tail.
+                return False, 'truncated', 'إطار MP3 الأخير مقطوع', frames
+            if not _middle_sample_ok(fh, first_pos, end, first_info):
+                return False, 'bad_frame', 'تلف في منتصف الملف', frames
+            return True, '', '', frames
+
         cursor = first_pos
         frames = 0
-        # Buffered sequential reader: one read syscall per 512 KB.
+        # Buffered sequential reader: one read syscall per 2 MB.
         fh.seek(cursor)
         window = b''
         base = cursor
@@ -208,7 +336,7 @@ def check_mp3(path):
                 off = 0
                 if len(window) < 4:
                     return False, 'truncated', 'إطار MP3 الأخير مقطوع', frames
-            info = parse_frame_header(window[off:off + 4])
+            info = _parse_frame_at(window, off)
             if not info:
                 return False, 'bad_frame', 'ترويسة إطار MP3 غير صالحة عند {}'.format(frames + 1), frames
             if (info['version'] != first_info['version'] or
@@ -319,6 +447,7 @@ def run(root, options, progress):
             'note': 'لم يتم العثور على ملفات MP3 في هذا المسار.',
         }
 
+    deep = bool(options.get('deep', False))
     damaged = []
     healthy = 0
     checked = 0
@@ -333,7 +462,7 @@ def run(root, options, progress):
             size = int(st.st_size or 0)
         except OSError:
             size = 0
-        ok, code, reason, frames = check_mp3(full)
+        ok, code, reason, frames = check_mp3(full, deep=deep)
         checked += 1
         if ok:
             healthy += 1
@@ -348,15 +477,17 @@ def run(root, options, progress):
                 'code': code,
                 'frames': frames,
             })
-        progress.increment(1, current=rel, message='جاري فحص {} من {}'.format(index + 1, total))
+        progress.increment(1, current=rel,
+                           message='جاري فحص {} من {}'.format(index + 1, total))
 
     damaged_count = len(damaged)
+    mode_hint = 'فحص عميق لكل الإطارات' if deep else 'فحص سريع (البداية والمنتصف والنهاية)'
     if damaged_count:
-        note = 'وجد {} ملف تالف. راجعه بالأسفل ويمكنك حذفه نهائياً بزر «حذف التالف».'.format(damaged_count)
+        note = 'وجد {} ملف تالف — {}. راجعه بالأسفل ويمكنك حذفه نهائياً بزر «حذف التالف».'.format(damaged_count, mode_hint)
         damage_tone = 'warn'
         damage_icon = 'ico-alert'
     else:
-        note = 'جميع ملفات MP3 سليمة.'
+        note = 'جميع ملفات MP3 سليمة — {}.'.format(mode_hint)
         damage_tone = 'ok'
         damage_icon = 'ico-check'
     rows = [
@@ -415,7 +546,7 @@ def delete_files(root, files):
         if not full.lower().endswith('.mp3'):
             failed.append({'path': full, 'reason': 'ليس ملف MP3'})
             continue
-        ok, _code, _reason, _frames = check_mp3(full)
+        ok, _code, _reason, _frames = check_mp3(full, deep=True)
         if ok:
             failed.append({'path': full, 'reason': 'الملف سليم — لم يُحذف'})
             continue

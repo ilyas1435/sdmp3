@@ -83,7 +83,9 @@ class ToolboxTests(unittest.TestCase):
         self.assertEqual(checker_schema['ui']['summary'], 'mp3_check')
         self.assertEqual(checker_schema['ui']['archive_mode'], 'file')
         self.assertEqual(checker_schema['fields'][0]['key'], 'recursive')
+        self.assertEqual(checker_schema['fields'][1]['key'], 'deep')
         self.assertTrue(checker_schema['presets']['recursive'])
+        self.assertFalse(checker_schema['presets']['deep'])
         meta = tools[2]
         self.assertEqual(meta['name'], 'معلومات الملف والتواريخ')
         self.assertEqual(meta['icon'], 'ico-info')
@@ -385,6 +387,16 @@ class ToolboxTests(unittest.TestCase):
         rows = {row['key']: row for row in result['summary']['rows']}
         self.assertEqual(rows['damaged']['value'], '2')
         self.assertEqual(rows['damaged']['tone'], 'warn')
+
+        # Deep mode reaches the same damaged files while walking all frames.
+        deep_run = self.client.post('/api/tools/mp3_checker/run', json={
+            'path': root, 'options': {'recursive': True, 'deep': True},
+        })
+        self.assertEqual(deep_run.status_code, 200, deep_run.get_json())
+        deep_snap = self._wait_job(deep_run.get_json()['job_id'])
+        self.assertEqual(deep_snap['status'], 'done', deep_snap)
+        self.assertEqual(deep_snap['result']['damaged_count'], 2)
+        self.assertIn('فحص عميق', deep_snap['result']['summary']['note'])
 
         # Non-recursive scan skips the nested valid file.
         response = self.client.post('/api/tools/mp3_checker/run', json={

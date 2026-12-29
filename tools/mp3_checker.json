@@ -11,10 +11,20 @@
       "default": true,
       "icon": "ico-folder",
       "tone": "accent"
+    },
+    {
+      "key": "deep",
+      "label": "فحص عميق لكل الإطارات (أبطأ)",
+      "type": "boolean",
+      "default": false,
+      "icon": "ico-shield",
+      "tone": "accent",
+      "help": "يفحص كل إطار في الملف؛ أدق لكنه يقرأ كامل الملف لذلك أبطأ على المكتبات الكبيرة."
     }
   ],
   "presets": {
-    "recursive": true
+    "recursive": true,
+    "deep": false
   },
   "ui": {
     "summary": "mp3_check",
