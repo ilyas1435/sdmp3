@@ -135,6 +135,14 @@ TOKEN_ORDER = (
     '--accent', '--accent-hover', '--accent-fill', '--accent-fill-hover',
     '--accent-ink', '--accent-soft', '--accent-line', '--accent-text',
     '--accent-glow', '--focus',
+    '--accent-2', '--accent-2-hover', '--accent-2-fill',
+    '--accent-2-fill-hover', '--accent-2-text', '--accent-2-ink',
+    '--accent-2-soft', '--accent-2-line', '--accent-2-glow',
+    '--on-accent-2',
+    '--accent-3', '--accent-3-hover', '--accent-3-fill',
+    '--accent-3-fill-hover', '--accent-3-text', '--accent-3-ink',
+    '--accent-3-soft', '--accent-3-line', '--accent-3-glow',
+    '--on-accent-3',
     '--on-accent', '--on-fill', '--sand-fill', '--sand-fill-hover',
     '--success', '--success-fill', '--danger', '--danger-fill', '--danger-ink',
     '--danger-soft', '--danger-line', '--warning', '--warning-soft',
@@ -229,11 +237,32 @@ def build_tokens(defn):
     tokens['--file-archive'] = (
         '#b45309' if relative_luminance(defn['card']) > 0.4 else '#fb923c')
 
-    # Accent family: all four alphas come from the same hue.
+    # Accent family: all four alphas come from the same hue. The two optional
+    # companion accents (2 = warm secondary, 3 = cool tertiary) let a theme use
+    # three distinct chromatic families; older presets simply alias them to
+    # the primary so their look is untouched.
     tokens['--accent-soft'] = rgba(defn['accent'], 0.18)
     tokens['--accent-line'] = rgba(defn['accent'], 0.42)
     tokens['--accent-glow'] = rgba(defn['accent'], 0.40)
     tokens['--focus'] = rgba(defn['accent'], 0.45)
+    for suffix, prefix in (('2', 'accent_2'), ('3', 'accent_3')):
+        a = defn.get(prefix, defn['accent'])
+        ah = defn.get(prefix + '_hover', defn['accent_hover'])
+        af = defn.get(prefix + '_fill', defn['accent_fill'])
+        afh = defn.get(prefix + '_fill_hover', defn['accent_fill_hover'])
+        at = defn.get(prefix + '_text', defn['accent_text'])
+        ai = defn.get(prefix + '_ink', defn['accent_ink'])
+        oa = defn.get('on_' + prefix, defn['on_accent'])
+        tokens['--accent-' + suffix] = a
+        tokens['--accent-' + suffix + '-hover'] = ah
+        tokens['--accent-' + suffix + '-fill'] = af
+        tokens['--accent-' + suffix + '-fill-hover'] = afh
+        tokens['--accent-' + suffix + '-text'] = at
+        tokens['--accent-' + suffix + '-ink'] = ai
+        tokens['--accent-' + suffix + '-soft'] = rgba(a, 0.18)
+        tokens['--accent-' + suffix + '-line'] = rgba(a, 0.42)
+        tokens['--accent-' + suffix + '-glow'] = rgba(a, 0.40)
+        tokens['--on-accent-' + suffix] = oa
 
     tokens['--danger-soft'] = rgba(defn['danger'], 0.12)
     tokens['--danger-line'] = rgba(defn['danger'], 0.38)
@@ -278,6 +307,24 @@ CONTRAST_RULES = (
     ('usb ink on card', 'kind_usb_ink', 'card', 4.5),
     ('card ink on card', 'kind_card_ink', 'card', 4.5),
 )
+
+
+NON_TEXT_RULES = (
+    ('border on card', 'border', 'card', 1.8),
+    ('border on field', 'border', 'field', 1.8),
+)
+
+
+def check_non_text(defn):
+    """Surface boundary ratios for themes that opt into the strict contract."""
+    if not defn.get('non_text_contrast'):
+        return []
+    failures = []
+    for label, fg_key, bg_key, floor in NON_TEXT_RULES:
+        ratio = contrast_ratio(defn[fg_key], defn[bg_key])
+        if ratio + 0.005 < floor:
+            failures.append((label, round(ratio, 2), floor))
+    return failures
 
 
 def check_contrast(defn):
@@ -1001,26 +1048,35 @@ _THEME_DEFS.extend([
         'scrim': 'rgba(30,45,61,0.54)', 'sheet': 'rgba(249,252,255,0.97)',
         'shadow': '#718294',
     }),
-    _theme_variant('github-dark', 'azurite', 'أزوريت',
-                   'كحلي عميق بأزرق آزوري ولمسة عنبرية دافئة', {
+    _theme_variant('github-dark', 'harbor-night', 'ليل الميناء',
+                   'سليت محايد بثلاث لمسات: تركوازي، عنبري، بنفسجي', {
         'dark': True,
-        'bg': '#0A1020', 'card': '#121A2E', 'card_2': '#1B2742',
-        'field': '#070C18', 'border': '#2A3A5C',
-        'text': '#F1F5FC', 'text_muted': '#A6B4CC',
-        'accent': '#56A8FF', 'accent_hover': '#3D92F0',
-        'accent_fill': '#1F63C4', 'accent_fill_hover': '#184FA0',
-        'accent_text': '#8CC4FF', 'on_accent': '#FFFFFF',
-        'on_fill': '#081221', 'accent_ink': '#081221',
-        'success': '#6FD6A6', 'success_fill': '#6FD6A6',
-        'danger': '#FF7B8E', 'danger_fill': '#FF7B8E',
-        'danger_ink': '#FFA3B0', 'warning': '#F7C65D',
-        'sand_fill': '#F5B85C', 'sand_fill_hover': '#E5A448',
-        'kind_internal': '#E8C9A0', 'kind_internal_ink': '#E8C9A0',
-        'kind_sdcard': '#2DD4BF', 'kind_sdcard_ink': '#7CEBDB',
-        'kind_usb': '#B59CFF', 'kind_usb_ink': '#CDBDFF',
-        'kind_card': '#A3BE8C', 'kind_card_ink': '#C1D7AE',
-        'scrim': 'rgba(4,7,15,0.92)', 'sheet': 'rgba(14,21,38,0.97)',
+        'bg': '#10151B', 'card': '#1A222C', 'card_2': '#263240',
+        'field': '#0B1016', 'border': '#3D4D5E',
+        'text': '#EDF2F6', 'text_muted': '#AEBBC8',
+        'accent': '#52C7B8', 'accent_hover': '#39AD9F',
+        'accent_fill': '#1C766C', 'accent_fill_hover': '#155F57',
+        'accent_text': '#82DBD1', 'on_accent': '#FFFFFF',
+        'on_fill': '#17110A', 'accent_ink': '#0B1D1A',
+        'success': '#75D2A3', 'success_fill': '#75D2A3',
+        'danger': '#F2747C', 'danger_fill': '#F2747C',
+        'danger_ink': '#FFA5AA', 'warning': '#E9B85C',
+        'sand_fill': '#E0A45C', 'sand_fill_hover': '#C98F47',
+        'kind_internal': '#D9B98E', 'kind_internal_ink': '#D9B98E',
+        'kind_sdcard': '#4CC9C0', 'kind_sdcard_ink': '#83E0D9',
+        'kind_usb': '#A78BFA', 'kind_usb_ink': '#C5B2FF',
+        'kind_card': '#8FBF8D', 'kind_card_ink': '#B2D6B0',
+        'scrim': 'rgba(5,8,12,0.92)', 'sheet': 'rgba(20,27,35,0.98)',
         'shadow': '#000000',
+        'accent_2': '#E0A45C', 'accent_2_hover': '#C98F47',
+        'accent_2_fill': '#E0A45C', 'accent_2_fill_hover': '#C98F47',
+        'accent_2_text': '#F5C992', 'accent_2_ink': '#17110A',
+        'on_accent_2': '#17110A',
+        'accent_3': '#A78BFA', 'accent_3_hover': '#9175E8',
+        'accent_3_fill': '#5E4DBB', 'accent_3_fill_hover': '#4D3E9F',
+        'accent_3_text': '#CBB9FF', 'accent_3_ink': '#120E28',
+        'on_accent_3': '#FFFFFF',
+        'non_text_contrast': True,
     }),
 ])
 
@@ -1029,6 +1085,8 @@ _THEME_FAILURES = []
 for _defn in _THEME_DEFS:
     _tokens = build_tokens(_defn)
     for _fail in check_contrast(_defn):
+        _THEME_FAILURES.append('{}: {}={:.2f} (<{})'.format(_defn['id'], *_fail))
+    for _fail in check_non_text(_defn):
         _THEME_FAILURES.append('{}: {}={:.2f} (<{})'.format(_defn['id'], *_fail))
     for _fail in check_kind_hues(_defn):
         _THEME_FAILURES.append('{}: {}={}deg (<{}deg)'.format(_defn['id'], *_fail))
@@ -1045,6 +1103,7 @@ for _defn in _THEME_DEFS:
     }
 
 DEFAULT_THEME = 'coffee-blues'
+THEME_ALIASES = {'azurite': 'harbor-night'}
 
 if _THEME_FAILURES:
     raise ValueError('theme failures: ' + '; '.join(_THEME_FAILURES))

@@ -30,7 +30,7 @@ from flask import Flask, render_template_string, request, jsonify, send_file
 #   sdmp3_themes.py  palette registry + contrast contract + CSS tokens
 #   sdmp3_state.py   atomic settings.json / search_history.json
 #   sdmp3_groups.py  copy-group paths (groups, including nested ones)
-from sdmp3_themes import (THEMES, DEFAULT_THEME, theme_ids, get_theme,
+from sdmp3_themes import (THEMES, DEFAULT_THEME, THEME_ALIASES, theme_ids, get_theme,
                           theme_css_pairs, theme_color, catalog)
 from sdmp3_state import (state_file, load_settings, save_settings,
                          load_search_history, save_search_history,
@@ -3600,6 +3600,8 @@ HTML_TEMPLATE = """
         .section + .section { border-top: 1px solid var(--rule); }
         .section-head { display:flex; align-items:center; gap:7px; margin-bottom:8px; }
         .section-head > .icon { width:16px; height:16px; color:var(--accent); flex-shrink:0; }
+        .section:nth-of-type(2) .section-head > .icon { color: var(--accent-2); }
+        .section:nth-of-type(3) .section-head > .icon { color: var(--accent-3); }
         .section-title { margin:0; font-size:calc(13px * var(--font-scale)); font-weight:700; color:var(--text); letter-spacing:.2px; }
         .section-kicker { display:inline-flex; align-items:center; gap:5px; margin-inline-start:auto; font-size:calc(10.5px * var(--font-scale)); color:var(--text-muted); letter-spacing:.04em; }
         .inline-note { font-size:calc(11.5px * var(--font-scale)); color:var(--text-muted); }
@@ -3735,10 +3737,12 @@ HTML_TEMPLATE = """
         .btn-sm { padding: 8px 12px; min-height: 38px; font-size: calc(12.5px * var(--font-scale)); }
         /* The index is the one tool that matters, so it wears the accent — as a
            soft tint, because the filled button belongs to «بدء النسخ». */
-        .btn-joc { background: var(--accent-soft); border: 1px solid var(--accent); color: var(--accent-text); }
-        .btn-joc .icon { color: var(--accent); }
-        .btn-joc:hover { background: var(--accent-fill); border-color: var(--accent-fill); color: var(--on-accent); }
-        .btn-joc:hover .icon { color: var(--on-accent); }
+        .btn-joc { background: var(--accent-3-soft); border: 1px solid var(--accent-3); color: var(--accent-3-text); }
+        .btn-joc .icon { color: var(--accent-3); }
+        .btn-joc:hover { background: var(--accent-3-fill); border-color: var(--accent-3-fill); color: var(--on-accent-3); }
+        .btn-joc:hover .icon { color: var(--on-accent-3); }
+        #cacheFolderBtn .icon { color: var(--accent-2); }
+        #cacheFolderBtn:hover { border-color: var(--accent-2); box-shadow: inset 0 0 0 1px var(--accent-2-soft); }
 
         /* End-of-run report: one row per fact, each with its own icon. A finished
            copy used to be one long line of numbers; half of them repeated the
@@ -15858,7 +15862,8 @@ def main(argv=None):
         global APP_SETTINGS, SEARCH_HISTORY, APP_INDEX_SETTINGS
         APP_SETTINGS = load_settings(theme_ids(), DEFAULT_THEME,
                                      font_ids(), DEFAULT_FONT,
-                                     font_size_ids(), DEFAULT_FONT_SIZE)
+                                     font_size_ids(), DEFAULT_FONT_SIZE,
+                                     theme_aliases=THEME_ALIASES)
         SEARCH_HISTORY = load_search_history()
         APP_INDEX_SETTINGS = load_index_settings()
         # A pulled-out card leaves stale results behind. Prune them once at

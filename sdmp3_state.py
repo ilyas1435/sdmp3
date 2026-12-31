@@ -126,7 +126,8 @@ def save_json(path, payload, mode=0o600):
 
 def load_settings(valid_theme_ids, default_theme,
                   valid_font_ids=None, default_font='system',
-                  valid_font_size_ids=None, default_font_size='normal'):
+                  valid_font_size_ids=None, default_font_size='normal',
+                  theme_aliases=None):
     """Return the saved settings, with every unknown value replaced.
 
     Unknown keys are dropped on purpose: the file is user-editable and a typo
@@ -136,6 +137,10 @@ def load_settings(valid_theme_ids, default_theme,
     """
     raw = load_json(state_file(SETTINGS_FILE), {})
     theme = raw.get('theme')
+    alias_hit = False
+    if theme_aliases and theme in theme_aliases:
+        theme = theme_aliases[theme]
+        alias_hit = True
     if theme not in valid_theme_ids:
         theme = default_theme
     font = raw.get('font')
@@ -165,7 +170,7 @@ def load_settings(valid_theme_ids, default_theme,
         # A newer app wrote this file. Keep what we understand, but do not
         # pretend to understand the rest.
         settings['version'] = raw_version
-    elif 'custom_colors' in raw or (
+    elif alias_hit or 'custom_colors' in raw or (
             'theme' in raw and raw.get('theme') not in valid_theme_ids):
         # Remove the retired custom palette and reset any removed preset to the
         # default in-place. Do not overwrite settings from a newer app version.
