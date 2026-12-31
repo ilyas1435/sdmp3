@@ -324,6 +324,36 @@ def _synchsafe(raw):
     return ((raw[0] & 0x7F) << 21) | ((raw[1] & 0x7F) << 14) | ((raw[2] & 0x7F) << 7) | (raw[3] & 0x7F)
 
 
+def _patch_id3_payload(fid, payload, timestamp):
+    """Return a same-length patched ID3 date-frame payload, or None."""
+    if fid not in _ID3_DATE_IDS or len(payload) < 2:
+        return None
+    enc = payload[0]
+    codec = _ID3_TEXT_ENCODINGS.get(enc)
+    if not codec:
+        return None
+    raw = bytes(payload[1:])
+    try:
+        text = raw.decode(codec)
+        year_only = fid not in (b'TDRC', b'TDOR', b'TRDA', b'TDEN',
+                                b'TDTG', b'TDRL', b'TDR')
+        patched = replace_date_bytes(
+            text.encode('latin-1', errors='replace'), timestamp,
+            bare_year=True).decode('latin-1', errors='replace')
+        if year_only:
+            m = re.match(r'^(\d{4})(.*)$', text, re.S)
+            if m:
+                patched = '{:04d}{}'.format(_spoof_dt(timestamp).year, m.group(2))
+        elif not _DATE_RE.search(text.encode('latin-1', errors='replace')):
+            patched = text
+        new_raw = patched.encode(codec)
+    except (UnicodeError, LookupError):
+        return None
+    if len(new_raw) != len(raw) or new_raw == raw:
+        return None
+    return payload[:1] + new_raw
+
+
 def _patch_id3v2(data, writes, timestamp):
     if len(data) < 10 or data[:3] != b'ID3':
         return 0
@@ -368,29 +398,11 @@ def _patch_id3v2(data, writes, timestamp):
         if flen <= 0 or end > tag_end:
             break
         if fid in _ID3_DATE_IDS and flen >= 2:
-            enc = data[body]
-            codec = _ID3_TEXT_ENCODINGS.get(enc)
-            if codec:
-                raw = bytes(data[body + 1:end])
-                try:
-                    text = raw.decode(codec)
-                    year_only = fid not in (b'TDRC', b'TDOR', b'TRDA', b'TDEN', b'TDTG', b'TDRL', b'TDR')
-                    patched = replace_date_bytes(
-                        text.encode('latin-1', errors='replace'), timestamp,
-                        bare_year=True).decode('latin-1', errors='replace')
-                    if year_only:
-                        m = re.match(r'^(\d{4})(.*)$', text, re.S)
-                        if m:
-                            patched = '{:04d}{}'.format(_spoof_dt(timestamp).year, m.group(2))
-                    elif not _DATE_RE.search(text.encode('latin-1', errors='replace')):
-                        patched = text
-                    new_raw = patched.encode(codec)
-                except (UnicodeError, LookupError):
-                    new_raw = raw
-                if len(new_raw) == len(raw) and new_raw != raw:
-                    data[body + 1:end] = new_raw
-                    writes.append((body + 1, new_raw))
-                    changed += 1
+            patched_payload = _patch_id3_payload(fid, data[body:end], timestamp)
+            if patched_payload is not None:
+                data[body:end] = patched_payload
+                writes.append((body + 1, patched_payload[1:]))
+                changed += 1
         pos = end
     return changed
 
@@ -910,12 +922,55 @@ def _scrub_mp3_stream(fd, size, timestamp, writes):
     head = _pread(fd, min(size, 10), 0)
     if head[:3] == b'ID3' and len(head) >= 10:
         tag_size = _synchsafe(head[6:10])
-        tag_len = min(size, 10 + tag_size)
-        if 10 < tag_len <= MAX_TAG:
-            buf = bytearray(_pread(fd, tag_len, 0))
-            local = []
-            _patch_id3v2(buf, local, timestamp)
-            _shift(writes, local, 0)
+        tag_end = 10 + tag_size
+        version = head[3]
+        flags = head[5]
+        # Seek over frames: album art can make a tag megabytes wide, but only
+        # the small text date frames need to be read.
+        if (version in (2, 3, 4) and not (flags & 0x80)
+                and 10 < tag_end <= size and tag_end <= MAX_TAG):
+            pos = 10
+            if flags & 0x40 and version >= 3:
+                ext_raw = _pread(fd, 4, pos)
+                if len(ext_raw) == 4:
+                    if version == 3:
+                        ext = struct.unpack('>I', ext_raw)[0]
+                        pos += 4 + max(0, ext)
+                    else:
+                        ext = _synchsafe(ext_raw)
+                        pos += ext if ext >= 4 else 4
+            while pos < tag_end:
+                if version == 2:
+                    fhead = _pread(fd, 6, pos)
+                    if len(fhead) < 6:
+                        break
+                    fid = fhead[:3]
+                    if fid == b'\x00\x00\x00':
+                        break
+                    flen = (fhead[3] << 16) | (fhead[4] << 8) | fhead[5]
+                    header_len = 6
+                else:
+                    fhead = _pread(fd, 10, pos)
+                    if len(fhead) < 10:
+                        break
+                    fid = fhead[:4]
+                    if fid == b'\x00\x00\x00\x00':
+                        break
+                    if version == 4:
+                        flen = _synchsafe(fhead[4:8])
+                    else:
+                        flen = struct.unpack('>I', fhead[4:8])[0]
+                    header_len = 10
+                body = pos + header_len
+                end = body + flen
+                if flen <= 0 or end > tag_end:
+                    break
+                if fid in _ID3_DATE_IDS and 2 <= flen <= 4096:
+                    raw = _pread(fd, flen, body)
+                    patched = _patch_id3_payload(fid, raw, timestamp)
+                    if patched is not None:
+                        writes.append((body, patched))
+                pos = end
     if size >= 128:
         tail = _pread(fd, 128, size - 128)
         if tail[:3] == b'TAG' and tail[93:97].isdigit():

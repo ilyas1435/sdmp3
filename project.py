@@ -922,7 +922,8 @@ def _path_under_any(path, roots):
     return False
 
 
-def spoof_tree(dest_path, start_ts, on_progress=None, cancelled=None, skip_roots=()):
+def spoof_tree(dest_path, start_ts, on_progress=None, cancelled=None, skip_roots=(),
+               on_total=None):
     """Spoof a whole tree bottom-up, returning ``(done_count, error_or_None)``.
 
     Children are stamped before their parent so a later directory mtime write
@@ -955,37 +956,44 @@ def spoof_tree(dest_path, start_ts, on_progress=None, cancelled=None, skip_roots
                 keep_files.append(name)
             levels.append((root, keep_dirs, keep_files))
 
+        root_eligible = (not os.path.islink(dest_path)
+                         and not _path_under_any(dest_path, skip)
+                         and not protected_target_reason(dest_path))
+        total = sum(len(files) + len(dirs) for _root, dirs, files in levels)
+        if root_eligible:
+            total += 1
+        if on_total is not None:
+            on_total(total)
+
         current = int(start_ts)
         for root, dirs, files in reversed(levels):
             for name in files:
                 if cancelled is not None and cancelled():
                     return done, None
                 p = os.path.join(root, name)
-                if on_progress is not None:
-                    on_progress(p)
                 # Scrub embedded dates + set old atime/mtime in one fast pass.
                 if scrub_and_spoof(p, current):
                     current += 60
                     done += 1
+                    if on_progress is not None:
+                        on_progress(p)
             for name in dirs:
                 if cancelled is not None and cancelled():
                     return done, None
                 p = os.path.join(root, name)
-                if on_progress is not None:
-                    on_progress(p)
                 if apply_spoof_time(p, current):
                     current += 60
                     done += 1
+                    if on_progress is not None:
+                        on_progress(p)
 
-        if (not os.path.islink(dest_path)
-                and not _path_under_any(dest_path, skip)
-                and not protected_target_reason(dest_path)):
+        if root_eligible:
             if cancelled is not None and cancelled():
                 return done, None
-            if on_progress is not None:
-                on_progress(dest_path)
             if scrub_and_spoof(dest_path, current):
                 done += 1
+                if on_progress is not None:
+                    on_progress(dest_path)
         return done, None
     except Exception as exc:
         return done, str(exc)
@@ -2922,23 +2930,28 @@ def copy_thread_task(paths, dest, excludes=None, groups=None, verify=True,
                 set_state(phase='spoofing', file='جاري تمويه تواريخ الوجهة...',
                           spoof_total=0, spoof_done=0, spoof_error='', spoof_cancelled=False)
                 touch_progress()
-                spoof_total = count_files(
-                    [dest], cancel_check=is_cancelled, count_dirs=True,
-                    on_progress=touch_progress)
-                set_state(spoof_total=spoof_total)
 
-                seen_spoof = {'n': 0}
+                seen_spoof = {'n': 0, 'last': 0.0, 'total': 0}
+
+                def on_auto_total(total):
+                    seen_spoof['total'] = total
+                    spoof_total = total
+                    set_state(spoof_total=total)
 
                 def on_auto_spoof(p=None):
                     touch_progress()
                     seen_spoof['n'] += 1
-                    if seen_spoof['n'] % 50 == 0:
+                    now = time.monotonic()
+                    if (seen_spoof['n'] == seen_spoof['total']
+                            or now - seen_spoof['last'] >= 0.12):
+                        seen_spoof['last'] = now
                         set_state(spoof_done=seen_spoof['n'], progress=99,
                                   file=os.path.basename(p or ''))
 
                 spoof_done, spoof_error = spoof_tree(
                     dest, random_spoof_timestamp(), on_progress=on_auto_spoof,
-                    cancelled=is_cancelled, skip_roots=paths)
+                    cancelled=is_cancelled, skip_roots=paths,
+                    on_total=on_auto_total)
                 # spoof_tree() reports success as None; the state contract (and
                 # the JS that renders it) uses the empty string for "no error".
                 spoof_error = spoof_error or ''
@@ -3095,34 +3108,45 @@ def spoof_only_thread(dest_path, start_timestamp):
     isn't overwritten when its files are edited.
     """
     acquire_wakelock()
-    reset_state(status='copying', action='spoof', start_time=time.time())
+    reset_state(status='copying', action='spoof', phase='spoofing',
+                start_time=time.time(), spoof_total=0, spoof_done=0)
     copied = 0
+    total_items = 0
     try:
-        set_state(file='جاري فحص المسار (قد تستغرق العملية وقتاً)...')
-        total_items = count_files([dest_path], cancel_check=is_cancelled, count_dirs=True,
-                                 on_progress=touch_progress)
-        if is_cancelled(): raise TransferCancelled()
-        set_state(total=total_items)
+        set_state(file='جاري تجهيز قائمة الملفات...')
 
-        # spoof_tree owns the bottom-up walk; this callback only keeps the UI
-        # heartbeat and percentage alive during a large pass.
-        seen = {'n': 0}
+        # spoof_tree owns the single bottom-up walk (no separate counting pass);
+        # callbacks are time-throttled so the UI stays smooth on slow cards.
+        seen = {'n': 0, 'last': 0.0, 'total': 0}
+
+        def on_spoof_total(total):
+            nonlocal total_items
+            total_items = total
+            seen['total'] = total
+            set_state(total=total, spoof_total=total, spoof_done=0)
 
         def on_spoof(p=None):
             touch_progress()
             seen['n'] += 1
-            if seen['n'] % 50 == 0:
-                snap_total = get_state_snapshot()['total']
-                progress = int((seen['n'] / max(snap_total, 1)) * 100)
-                set_state(copied=seen['n'], progress=min(progress, 99),
+            now = time.monotonic()
+            if seen['n'] == seen['total'] or now - seen['last'] >= 0.12:
+                seen['last'] = now
+                total = max(seen['total'], 1)
+                progress = min(int((seen['n'] / total) * 100), 99)
+                set_state(copied=seen['n'], spoof_done=seen['n'],
+                          spoof_total=seen['total'], progress=progress,
                           file=os.path.basename(p or ''))
 
         copied, spoof_error = spoof_tree(dest_path, start_timestamp,
-                                         on_progress=on_spoof, cancelled=is_cancelled)
+                                         on_progress=on_spoof, cancelled=is_cancelled,
+                                         on_total=on_spoof_total)
         if spoof_error:
             raise RuntimeError(spoof_error)
         if is_cancelled(): raise TransferCancelled()
-        finish_transfer('done', 'تم تطبيق التمويه الجذري بنجاح.', extra={'progress': 100, 'copied': copied})
+        finish_transfer('done', 'تم تطبيق التمويه الجذري بنجاح.', extra={
+            'progress': 100, 'copied': copied, 'phase': 'done',
+            'spoof_total': max(total_items, copied), 'spoof_done': copied,
+            'spoof_error': '', 'spoof_cancelled': False})
     except TransferCancelled: finish_transfer('cancelled', 'تم إلغاء التمويه.')
     except Exception as e: set_state(status='error', log=str(e))
     finally: release_wakelock()
@@ -4424,17 +4448,19 @@ HTML_TEMPLATE = """
         .tool-search-wrap { margin-bottom:11px; flex-shrink:0; }
         .tool-search-wrap input { width:100%; box-sizing:border-box; margin:0; min-height:44px; padding:10px 13px; font-size:calc(14px * var(--font-scale)); border:1px solid var(--border); border-radius:11px; background:var(--surface-field); color:var(--text); outline:none; }
         .tool-search-wrap input:focus { border-color:var(--accent); box-shadow:0 0 0 3px var(--accent-soft); }
-        .tool-cards { display:flex; flex-direction:column; gap:9px; padding:2px; }
-        .tool-card { display:flex; align-items:flex-start; gap:12px; width:100%; text-align:start; padding:13px 14px; border-radius:13px; border:1px solid var(--field-line); background:var(--surface-field); color:var(--text); cursor:pointer; font-family:inherit; transition:border-color .15s, background-color .15s; }
-        .tool-card:hover, .tool-card:focus-visible { border-color:var(--accent-line); background:var(--accent-soft); outline:none; }
-        .tool-card-icon { flex:0 0 auto; width:46px; height:46px; display:flex; align-items:center; justify-content:center; border-radius:12px; background:var(--accent-soft); border:1px solid var(--accent-line); color:var(--accent-text); }
-        .tool-card-icon svg { width:25px; height:25px; }
+        .tool-cards { display:grid; grid-template-columns:repeat(auto-fit, minmax(120px, 1fr)); gap:10px; padding:2px; }
+        .tool-card { --tool-accent:var(--accent-text); --tool-soft:var(--accent-soft); --tool-line:var(--accent-line); display:flex; flex-direction:column; align-items:center; justify-content:center; gap:9px; width:100%; min-height:108px; text-align:center; padding:15px 10px; border-radius:14px; border:1px solid var(--tool-line); background:var(--surface-field); color:var(--text); cursor:pointer; font-family:inherit; transition:border-color .15s, background-color .15s, transform .12s; }
+        .tool-card.tone-1 { --tool-accent:var(--kind-internal-ink); --tool-soft:var(--kind-internal-soft); --tool-line:var(--kind-internal-line); }
+        .tool-card.tone-2 { --tool-accent:var(--kind-sdcard-ink); --tool-soft:var(--kind-sdcard-soft); --tool-line:var(--kind-sdcard-line); }
+        .tool-card.tone-3 { --tool-accent:var(--kind-usb-ink); --tool-soft:var(--kind-usb-soft); --tool-line:var(--kind-usb-line); }
+        .tool-card.tone-4 { --tool-accent:var(--kind-card-ink); --tool-soft:var(--kind-card-soft); --tool-line:var(--kind-card-line); }
+        .tool-card.tone-5 { --tool-accent:var(--warning); --tool-soft:var(--warning-soft); --tool-line:var(--warning-line); }
+        .tool-card:hover, .tool-card:focus-visible { border-color:var(--tool-accent); background:var(--tool-soft); outline:none; }
+        .tool-card:active { transform:scale(.98); }
+        .tool-card-icon { flex:0 0 auto; width:48px; height:48px; display:flex; align-items:center; justify-content:center; border-radius:13px; background:var(--tool-soft); border:1px solid var(--tool-line); color:var(--tool-accent); }
+        .tool-card-icon svg { width:26px; height:26px; }
         .tool-card-icon { font-size:calc(24px * var(--font-scale)); }
-        .tool-card-main { flex:1 1 auto; min-width:0; display:block; }
-        .tool-card-head { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
-        .tool-card-title { font-size:calc(15.5px * var(--font-scale)); font-weight:600; color:var(--text); }
-        .tool-card-cat { font-size:calc(11px * var(--font-scale)); color:var(--accent-text); background:var(--accent-soft); border:1px solid var(--accent-line); border-radius:999px; padding:2px 8px; line-height:1.45; white-space:nowrap; }
-        .tool-card-desc { display:block; margin-top:4px; font-size:calc(12.5px * var(--font-scale)); color:var(--text-muted); line-height:1.6; }
+        .tool-card-title { display:block; font-size:calc(13.5px * var(--font-scale)); font-weight:600; color:var(--text); line-height:1.45; white-space:normal; overflow-wrap:anywhere; }
         .tool-empty { padding:20px 8px; text-align:center; color:var(--text-muted); font-size:calc(13.5px * var(--font-scale)); }
         .tool-modal-icon { width:46px; height:46px; display:flex; align-items:center; justify-content:center; border-radius:12px; background:var(--accent-soft); border:1px solid var(--accent-line); color:var(--accent-text); flex:0 0 auto; }
         .tool-modal-icon svg { width:25px; height:25px; }
@@ -7616,35 +7642,22 @@ HTML_TEMPLATE = """
             return;
         }
         filtered.forEach(function(tool) {
+            let colorIndex = Math.max(0, toolboxTools.indexOf(tool)) % 6;
             let card = document.createElement('button');
             card.type = 'button';
-            card.className = 'tool-card';
+            card.className = 'tool-card tone-' + colorIndex;
             card.setAttribute('data-tool-id', tool.id);
+            card.setAttribute('aria-label', tool.name || tool.id);
+            card.title = tool.description ? (tool.name || tool.id) + ' — ' + tool.description : (tool.name || tool.id);
             let icon = document.createElement('span');
             icon.className = 'tool-card-icon';
             icon.setAttribute('aria-hidden', 'true');
             applyToolIcon(icon, tool.icon, 'ico-toolbox');
-            let main = document.createElement('span');
-            main.className = 'tool-card-main';
-            let head = document.createElement('span');
-            head.className = 'tool-card-head';
             let title = document.createElement('span');
             title.className = 'tool-card-title';
             title.textContent = tool.name || tool.id;
-            head.appendChild(title);
-            if (tool.category) {
-                let cat = document.createElement('span');
-                cat.className = 'tool-card-cat';
-                cat.textContent = tool.category;
-                head.appendChild(cat);
-            }
-            let desc = document.createElement('span');
-            desc.className = 'tool-card-desc';
-            desc.textContent = tool.description || '';
-            main.appendChild(head);
-            main.appendChild(desc);
             card.appendChild(icon);
-            card.appendChild(main);
+            card.appendChild(title);
             card.onclick = function() {
                 closeToolbox();
                 openToolModal(tool.id);
@@ -13152,7 +13165,9 @@ HTML_TEMPLATE = """
                         : 99;
                     fillEl.style.width = spoofPct + '%';
                     document.getElementById('progressText').innerText = 'تمويه';
-                    document.getElementById('countText').innerText = 'تم تمويه ' + (data.spoof_done || 0);
+                    document.getElementById('countText').innerText = data.spoof_total
+                        ? ('تم تمويه ' + (data.spoof_done || 0) + ' / ' + data.spoof_total)
+                        : ('تم تمويه ' + (data.spoof_done || 0));
                 } else {
                     fillEl.classList.remove('indeterminate');
                     document.getElementById('progressText').innerText = data.progress + '%';

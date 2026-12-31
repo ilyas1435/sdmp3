@@ -1001,6 +1001,28 @@ _THEME_DEFS.extend([
         'scrim': 'rgba(30,45,61,0.54)', 'sheet': 'rgba(249,252,255,0.97)',
         'shadow': '#718294',
     }),
+    _theme_variant('github-dark', 'ember-night', 'جمر الليل',
+                   'فحم داكن بلمسات نحاسية دافئة', {
+        'dark': True,
+        'bg': '#0B0F14', 'card': '#141B23', 'card_2': '#1E2732',
+        'field': '#080C11', 'border': '#2C3946',
+        'text': '#F2F5F8', 'text_muted': '#A9B6C4',
+        'accent': '#F0A35E', 'accent_hover': '#D98D45',
+        'accent_fill': '#8A4F1C', 'accent_fill_hover': '#733F14',
+        'accent_text': '#F3B879', 'on_accent': '#FFFFFF',
+        'on_fill': '#14100A', 'accent_ink': '#14100A',
+        'success': '#7FD6A4', 'success_fill': '#7FD6A4',
+        'danger': '#FB7185', 'danger_fill': '#FB7185',
+        'danger_ink': '#FDA4AF', 'warning': '#FBBF24',
+        'sand_fill': '#E2C4A8', 'sand_fill_hover': '#CFAE8F',
+        'kind_internal': '#E2C4A8', 'kind_internal_ink': '#E2C4A8',
+        'kind_sdcard': '#38BDF8', 'kind_sdcard_ink': '#7DD3FC',
+        'kind_usb': '#93C5FD', 'kind_usb_ink': '#BFDBFE',
+        'kind_card': '#A3BE8C', 'kind_card_ink': '#C1D7AE',
+        'scrim': 'rgba(3,6,10,0.92)', 'sheet': 'rgba(16,23,31,0.97)',
+        'shadow': '#000000',
+    }),
+
 ])
 
 THEMES = {}
