@@ -93,6 +93,10 @@ KIND_HUE_RULES = (
 
 def check_kind_hues(defn):
     """Return the (label, gap, floor) entries whose hues sit too close."""
+    # A strictly monochrome theme is required by its palette contract to use
+    # only one hue family; volume kinds are then told apart by icon + caption.
+    if defn.get('analogous_kinds'):
+        return []
     failures = []
     for label, first, second, floor in KIND_HUE_RULES:
         gap = hue_gap(defn[first], defn[second])
@@ -161,7 +165,6 @@ TOKEN_ORDER = (
     '--card-rgb', '--card-2-rgb', '--field-rgb', '--bar-rgb',
     '--file-audio', '--file-archive',
     '--bg-main', '--bg-surface', '--border-subtle', '--text-primary',
-    '--bg-primary', '--bg-elevated', '--text-secondary',
     '--accent-primary', '--accent-secondary', '--gradient-primary',
     '--radius',
 )
@@ -252,9 +255,6 @@ def build_tokens(defn):
     tokens['--bg-surface'] = defn['card']
     tokens['--border-subtle'] = defn['border']
     tokens['--text-primary'] = defn['text']
-    tokens['--bg-primary'] = defn['bg']
-    tokens['--bg-elevated'] = defn['card_2']
-    tokens['--text-secondary'] = defn['text_muted']
     tokens['--accent-primary'] = defn['accent']
     tokens['--accent-secondary'] = defn.get('accent_2', defn['accent'])
     tokens['--gradient-primary'] = defn.get('gradient_primary') or (
@@ -354,9 +354,7 @@ def check_non_text(defn):
 def check_contrast(defn):
     """Return a list of (label, ratio, floor) that fail for this theme."""
     failures = []
-    overrides = defn.get('contrast_overrides') or {}
     for label, fg_key, bg_key, floor in CONTRAST_RULES:
-        floor = overrides.get(label, floor)
         ratio = contrast_ratio(defn[fg_key], defn[bg_key])
         if ratio + 0.005 < floor:
             failures.append((label, round(ratio, 2), floor))
@@ -998,36 +996,26 @@ def _theme_variant(base_id, theme_id, name, desc, overrides):
 
 
 _THEME_DEFS.extend([
-    _theme_variant('github-dark', 'crimson-night', 'ليل قرمزي',
-                   'فحمي وأخضر بندقي مع لمسات قرمزية عالية التباين', {
+    _theme_variant('github-dark', 'aurora-night', 'شفق زمردي',
+                   'داكن عميق بلمسات خضراء ومائية', {
         'dark': True,
-        'bg': '#1B1B1B', 'card': '#252823', 'card_2': '#444C38',
-        'field': '#1B1B1B', 'border': '#444C38',
-        'text': '#F8F9FA', 'text_muted': '#989898',
-        'accent': '#E12C2C', 'accent_hover': '#B82020',
-        'accent_fill': '#E12C2C', 'accent_fill_hover': '#B82020',
-        'accent_text': '#F8F9FA', 'on_accent': '#F8F9FA',
-        'on_fill': '#F8F9FA', 'accent_ink': '#1B1B1B',
-        'success': '#F8F9FA', 'success_fill': '#444C38',
-        'danger': '#B82020', 'danger_fill': '#B82020',
-        'danger_ink': '#F8F9FA', 'warning': '#F8F9FA',
-        'sand_fill': '#444C38', 'sand_fill_hover': '#B82020',
-        'kind_internal': '#444C38', 'kind_internal_ink': '#F8F9FA',
-        'kind_sdcard': '#E12C2C', 'kind_sdcard_ink': '#F8F9FA',
-        'kind_usb': '#989898', 'kind_usb_ink': '#F8F9FA',
-        'kind_card': '#F8F9FA', 'kind_card_ink': '#F8F9FA',
-        'scrim': 'rgba(27,27,27,0.94)', 'sheet': 'rgba(37,40,35,0.98)',
-        'shadow': '#1B1B1B',
-        'accent_2': '#E12C2C', 'accent_2_hover': '#B82020',
-        'accent_2_fill': '#E12C2C', 'accent_2_fill_hover': '#B82020',
-        'accent_2_text': '#F8F9FA', 'accent_2_ink': '#1B1B1B',
-        'on_accent_2': '#F8F9FA',
-        'accent_3': '#989898', 'accent_3_hover': '#B82020',
-        'accent_3_fill': '#989898', 'accent_3_fill_hover': '#B82020',
-        'accent_3_text': '#989898', 'accent_3_ink': '#1B1B1B',
-        'on_accent_3': '#1B1B1B',
-        'gradient_primary': '#E12C2C',
-        'contrast_overrides': {'label on primary': 4.3},
+        'bg': '#101A1C', 'card': '#19282A', 'card_2': '#23383A',
+        'field': '#0B1517', 'border': '#395254',
+        'text': '#EDF6F2', 'text_muted': '#B2C8C0',
+        'accent': '#72D1B9', 'accent_hover': '#4EB49C',
+        'accent_fill': '#287668', 'accent_fill_hover': '#205F54',
+        'accent_text': '#8DE0CB', 'on_accent': '#FFFFFF',
+        'on_fill': '#101917', 'accent_ink': '#101917',
+        'success': '#70C994', 'success_fill': '#70C994',
+        'danger': '#E96C7B', 'danger_fill': '#E96C7B',
+        'danger_ink': '#FFA2AE', 'warning': '#E8BD6A',
+        'sand_fill': '#D2B894', 'sand_fill_hover': '#C2A77F',
+        'kind_internal': '#D2B894', 'kind_internal_ink': '#D2B894',
+        'kind_sdcard': '#34B9C8', 'kind_sdcard_ink': '#92E3E9',
+        'kind_usb': '#86AFCB', 'kind_usb_ink': '#B1D0E5',
+        'kind_card': '#9DB77B', 'kind_card_ink': '#C4D6A0',
+        'scrim': 'rgba(4,10,11,0.90)', 'sheet': 'rgba(22,37,39,0.97)',
+        'shadow': '#000000',
     }),
     _theme_variant('github-dark', 'cobalt-evening', 'كوبالت هادئ',
                    'أزرق ليلي متوازن مع تفاصيل سماوية', {
@@ -1085,34 +1073,35 @@ _THEME_DEFS.extend([
         'shadow': '#718294',
     }),
     _theme_variant('github-dark', 'strict-dark', 'داكن صارم',
-                   'لوحة داكنة صارمة: زمردي وأزرق سماوي فقط على كحلي عميق', {
+                   'أزرق ملكي صارم على كحلي ليلي عميق بلمسات سماوية', {
         'dark': True,
-        'bg': '#090D16', 'card': '#111827', 'card_2': '#1F2937',
-        'field': '#090D16', 'border': '#1F2937',
-        'text': '#F3F4F6', 'text_muted': '#9CA3AF',
-        'accent': '#10B981', 'accent_hover': '#06B6D4',
-        'accent_fill': '#10B981', 'accent_fill_hover': '#06B6D4',
-        'accent_text': '#10B981', 'on_accent': '#090D16',
-        'on_fill': '#090D16', 'accent_ink': '#090D16',
-        'success': '#10B981', 'success_fill': '#10B981',
-        'danger': '#F3F4F6', 'danger_fill': '#F3F4F6',
-        'danger_ink': '#F3F4F6', 'warning': '#9CA3AF',
-        'sand_fill': '#10B981', 'sand_fill_hover': '#06B6D4',
-        'kind_internal': '#9CA3AF', 'kind_internal_ink': '#9CA3AF',
-        'kind_sdcard': '#10B981', 'kind_sdcard_ink': '#10B981',
-        'kind_usb': '#9CA3AF', 'kind_usb_ink': '#9CA3AF',
-        'kind_card': '#06B6D4', 'kind_card_ink': '#06B6D4',
-        'scrim': 'rgba(9,13,22,0.94)', 'sheet': 'rgba(17,24,39,0.98)',
-        'shadow': '#090D16',
-        'accent_2': '#06B6D4', 'accent_2_hover': '#06B6D4',
-        'accent_2_fill': '#06B6D4', 'accent_2_fill_hover': '#06B6D4',
-        'accent_2_text': '#06B6D4', 'accent_2_ink': '#090D16',
-        'on_accent_2': '#090D16',
-        'accent_3': '#10B981', 'accent_3_hover': '#06B6D4',
-        'accent_3_fill': '#10B981', 'accent_3_fill_hover': '#06B6D4',
-        'accent_3_text': '#10B981', 'accent_3_ink': '#090D16',
-        'on_accent_3': '#090D16',
-        'gradient_primary': 'linear-gradient(135deg, #10B981 0%, #06B6D4 100%)',
+        'bg': '#060B19', 'card': '#0F172A', 'card_2': '#1E293B',
+        'field': '#060B19', 'border': '#1E293B',
+        'text': '#F8FAFC', 'text_muted': '#94A3B8',
+        'accent': '#2563EB', 'accent_hover': '#38BDF8',
+        'accent_fill': '#2563EB', 'accent_fill_hover': '#2563EB',
+        'accent_text': '#38BDF8', 'on_accent': '#F8FAFC',
+        'on_fill': '#F8FAFC', 'accent_ink': '#060B19',
+        'success': '#38BDF8', 'success_fill': '#1E293B',
+        'danger': '#2563EB', 'danger_fill': '#2563EB',
+        'danger_ink': '#38BDF8', 'warning': '#94A3B8',
+        'sand_fill': '#2563EB', 'sand_fill_hover': '#1E293B',
+        'kind_internal': '#2563EB', 'kind_internal_ink': '#38BDF8',
+        'kind_sdcard': '#38BDF8', 'kind_sdcard_ink': '#38BDF8',
+        'kind_usb': '#94A3B8', 'kind_usb_ink': '#94A3B8',
+        'kind_card': '#F8FAFC', 'kind_card_ink': '#F8FAFC',
+        'scrim': 'rgba(6,11,25,0.94)', 'sheet': 'rgba(15,23,42,0.98)',
+        'shadow': '#060B19',
+        'accent_2': '#38BDF8', 'accent_2_hover': '#38BDF8',
+        'accent_2_fill': '#38BDF8', 'accent_2_fill_hover': '#38BDF8',
+        'accent_2_text': '#38BDF8', 'accent_2_ink': '#060B19',
+        'on_accent_2': '#060B19',
+        'accent_3': '#2563EB', 'accent_3_hover': '#38BDF8',
+        'accent_3_fill': '#2563EB', 'accent_3_fill_hover': '#2563EB',
+        'accent_3_text': '#38BDF8', 'accent_3_ink': '#060B19',
+        'on_accent_3': '#F8FAFC',
+        'gradient_primary': 'linear-gradient(135deg, #2563EB 0%, #0EA5E9 100%)',
+        'analogous_kinds': True,
     }),
 ])
 
@@ -1139,7 +1128,7 @@ for _defn in _THEME_DEFS:
     }
 
 DEFAULT_THEME = 'coffee-blues'
-THEME_ALIASES = {'azurite': 'strict-dark', 'harbor-night': 'strict-dark', 'mocha-night': 'strict-dark', 'arctic-dusk': 'strict-dark', 'catppuccin-mocha': 'strict-dark', 'aurora-night': 'crimson-night'}
+THEME_ALIASES = {'azurite': 'strict-dark', 'harbor-night': 'strict-dark', 'mocha-night': 'strict-dark', 'arctic-dusk': 'strict-dark', 'catppuccin-mocha': 'strict-dark', 'crimson-night': 'strict-dark'}
 
 if _THEME_FAILURES:
     raise ValueError('theme failures: ' + '; '.join(_THEME_FAILURES))

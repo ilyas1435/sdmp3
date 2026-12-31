@@ -3567,7 +3567,7 @@ HTML_TEMPLATE = """
         /* Compact: the app name and one quiet status line. The status items are
            text separated by hairlines, with a tiny coloured dot carrying the
            state - a row of filled chips would out-shout the actual content. */
-        .app-header { display:flex; align-items:center; gap:11px; padding:8px 10px; background:var(--surface-card); border:1px solid var(--border); border-radius:12px; }
+        .app-header { display:flex; align-items:center; gap:11px; padding: 4px 0 12px; border-bottom:1px solid var(--rule); }
         .app-header .badge { width:36px; height:36px; border-radius:11px; background:var(--gradient-primary); border:1px solid transparent; display:flex; align-items:center; justify-content:center; flex-shrink:0; }
         .app-header .badge svg { stroke: var(--on-accent); width:19px; height:19px; }
         .app-header .header-text { min-width:0; }
@@ -3633,8 +3633,7 @@ HTML_TEMPLATE = """
             margin:0; padding:0; border:0; background:transparent;
             font-size:calc(11.5px * var(--font-scale)); color:inherit;
             pointer-events:none; text-overflow:ellipsis; }
-        input::placeholder, textarea::placeholder { color:var(--text-muted); opacity:1; }
-        #custom_dest_path::placeholder { color:var(--text-muted); opacity:1; }
+        #custom_dest_path::placeholder { color:var(--text-muted); opacity:.75; }
         /* Occasional actions, side by side, in the Tools section. */
         .tools-actions { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px; }
         .tools-actions .btn { flex:1 1 0; min-width:150px; }
@@ -3724,8 +3723,8 @@ HTML_TEMPLATE = """
         .btn:disabled { opacity: 0.5; cursor: not-allowed; transform: none; }
         .btn:focus-visible, .icon-btn:focus-visible, .storage-card:focus-visible, .toggle-btn:focus-visible {
             outline: 2px solid var(--accent); outline-offset: 2px; }
-        .btn-primary { background: var(--gradient-primary); color: var(--on-accent); font-weight:700; }
-        .btn-primary:hover { background: var(--accent-hover); }
+        .btn-primary { background: var(--gradient-primary); color: var(--on-accent); }
+        .btn-primary:hover { filter: brightness(1.08); }
         .btn-success { background: var(--success-fill); color: var(--on-fill); }
         .btn-success:hover { filter: brightness(1.08); }
         .btn-danger { background: var(--danger-fill); color: var(--on-fill); }
@@ -3935,7 +3934,7 @@ HTML_TEMPLATE = """
             cursor:pointer; font-family:inherit; display:flex; align-items:center; justify-content:center; gap:6px;
             transition:border-color .15s, color .15s, background .15s; }
         .settings-tab .icon { width:14px; height:14px; flex:0 0 auto; }
-        .settings-tab.active { color:var(--accent-text); border-color:var(--accent); background:var(--surface-card-2); }
+        .settings-tab.active { color:var(--accent-text); border-color:var(--accent); background:var(--accent-soft); }
         .settings-tab:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
         .settings-pane { display:flex; flex-direction:column; gap:8px; min-width:0; }
         /* Settings are grouped by a title and a hairline, not by a paragraph of
@@ -10519,7 +10518,7 @@ HTML_TEMPLATE = """
         let color = getComputedStyle(document.documentElement)
             .getPropertyValue('--bg').trim();
         let match = color.match(/^#([0-9a-f]{6})$/i);
-        let red = 27, green = 27, blue = 27;
+        let red = 9, green = 13, blue = 22;
         if (match) {
             red = parseInt(match[1].slice(0, 2), 16);
             green = parseInt(match[1].slice(2, 4), 16);

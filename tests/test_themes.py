@@ -29,26 +29,31 @@ class ThemePaletteTests(unittest.TestCase):
 
     def test_strict_dark_exposes_exact_contract_variables(self):
         tokens = sdmp3_themes.theme_tokens('strict-dark')
-        self.assertEqual(tokens['--bg-main'], '#090D16')
-        self.assertEqual(tokens['--bg-surface'], '#111827')
-        self.assertEqual(tokens['--border-subtle'], '#1F2937')
-        self.assertEqual(tokens['--accent-primary'], '#10B981')
-        self.assertEqual(tokens['--accent-secondary'], '#06B6D4')
-        self.assertEqual(tokens['--text-primary'], '#F3F4F6')
-        self.assertEqual(tokens['--text-muted'], '#9CA3AF')
+        self.assertEqual(tokens['--bg-main'], '#060B19')
+        self.assertEqual(tokens['--bg-surface'], '#0F172A')
+        self.assertEqual(tokens['--border-subtle'], '#1E293B')
+        self.assertEqual(tokens['--accent-primary'], '#2563EB')
+        self.assertEqual(tokens['--accent-secondary'], '#38BDF8')
+        self.assertEqual(tokens['--text-primary'], '#F8FAFC')
+        self.assertEqual(tokens['--text-muted'], '#94A3B8')
         self.assertEqual(tokens['--gradient-primary'],
-                         'linear-gradient(135deg, #10B981 0%, #06B6D4 100%)')
+                         'linear-gradient(135deg, #2563EB 0%, #0EA5E9 100%)')
 
-    def test_crimson_night_exposes_exact_palette_variables(self):
-        tokens = sdmp3_themes.theme_tokens('crimson-night')
-        self.assertEqual(tokens['--bg-primary'], '#1B1B1B')
-        self.assertEqual(tokens['--bg-surface'], '#252823')
-        self.assertEqual(tokens['--bg-elevated'], '#444C38')
-        self.assertEqual(tokens['--text-primary'], '#F8F9FA')
-        self.assertEqual(tokens['--text-secondary'], '#989898')
-        self.assertEqual(tokens['--accent-primary'], '#E12C2C')
-        self.assertEqual(tokens['--accent-hover'], '#B82020')
-        self.assertEqual(tokens['--border-subtle'], '#444C38')
+    def test_strict_dark_uses_only_approved_blue_palette_colors(self):
+        allowed = {'#060B19', '#0F172A', '#1E293B', '#2563EB',
+                   '#38BDF8', '#F8FAFC', '#94A3B8', '#0EA5E9'}
+        tokens = sdmp3_themes.theme_tokens('strict-dark')
+        for name, value in tokens.items():
+            if name == '--gradient-primary':
+                self.assertEqual(value,
+                                 'linear-gradient(135deg, #2563EB 0%, #0EA5E9 100%)')
+                continue
+            for colour in re.findall(r'#[0-9A-Fa-f]{6}', value):
+                self.assertIn(colour.upper(), allowed, name)
+            match = re.match(r'rgba\((\d+),(\d+),(\d+),', value)
+            if match:
+                rgb = '#%02X%02X%02X' % tuple(int(part) for part in match.groups())
+                self.assertIn(rgb, allowed, name)
 
     def test_original_palette_remains_unchanged(self):
         definitions = {item['id']: item for item in sdmp3_themes._THEME_DEFS}
@@ -83,7 +88,7 @@ class ThemePaletteTests(unittest.TestCase):
         }))
         self.assertTrue(sdmp3_themes.REMOVED_THEME_IDS.isdisjoint(ids))
         self.assertTrue({
-            'crimson-night', 'cobalt-evening', 'sage-evening', 'cloud-azure',
+            'aurora-night', 'cobalt-evening', 'sage-evening', 'cloud-azure',
             'strict-dark',
         }.issubset(ids))
         self.assertNotIn('azurite', ids)
@@ -91,10 +96,9 @@ class ThemePaletteTests(unittest.TestCase):
         self.assertNotIn('mocha-night', ids)
         self.assertNotIn('arctic-dusk', ids)
         self.assertNotIn('catppuccin-mocha', ids)
-        self.assertNotIn('aurora-night', ids)
-        for old_id in ('azurite', 'harbor-night', 'mocha-night', 'arctic-dusk', 'catppuccin-mocha'):
+        self.assertNotIn('crimson-night', ids)
+        for old_id in ('azurite', 'harbor-night', 'mocha-night', 'arctic-dusk', 'catppuccin-mocha', 'crimson-night'):
             self.assertEqual(sdmp3_themes.THEME_ALIASES.get(old_id), 'strict-dark')
-        self.assertEqual(sdmp3_themes.THEME_ALIASES.get('aurora-night'), 'crimson-night')
         self.assertEqual(sdmp3_themes.DEFAULT_THEME, 'coffee-blues')
 
     def test_theme_setting_round_trips_and_returns_matching_swatches(self):
@@ -102,21 +106,21 @@ class ThemePaletteTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as state_dir, \
                 mock.patch.object(sdmp3_state, 'STATE_DIR', state_dir), \
                 mock.patch.object(project, 'APP_SETTINGS', dict(project.APP_SETTINGS)):
-            response = client.post('/api/settings', json={'theme': 'crimson-night'})
+            response = client.post('/api/settings', json={'theme': 'aurora-night'})
             self.assertEqual(response.status_code, 200)
             payload = response.get_json()
-            self.assertEqual(payload['settings']['theme'], 'crimson-night')
+            self.assertEqual(payload['settings']['theme'], 'aurora-night')
             self.assertNotIn('custom_colors', payload['settings'])
             self.assertEqual(payload['tokens'],
-                             sdmp3_themes.theme_tokens('crimson-night'))
+                             sdmp3_themes.theme_tokens('aurora-night'))
             self.assertEqual(payload['swatches'],
-                             sdmp3_themes.get_theme('crimson-night')['swatches'])
+                             sdmp3_themes.get_theme('aurora-night')['swatches'])
 
             restored = sdmp3_state.load_settings(
                 sdmp3_themes.theme_ids(), sdmp3_themes.DEFAULT_THEME,
                 project.font_ids(), project.DEFAULT_FONT,
                 project.font_size_ids(), project.DEFAULT_FONT_SIZE)
-            self.assertEqual(restored['theme'], 'crimson-night')
+            self.assertEqual(restored['theme'], 'aurora-night')
 
     def test_previous_dark_settings_migrate_to_strict_dark(self):
         with tempfile.TemporaryDirectory() as state_dir, \
@@ -134,16 +138,16 @@ class ThemePaletteTests(unittest.TestCase):
                 sdmp3_themes.theme_ids(), sdmp3_themes.DEFAULT_THEME,
                 theme_aliases=sdmp3_themes.THEME_ALIASES)
             self.assertEqual(migrated['theme'], 'strict-dark')
+            sdmp3_state.save_settings({'theme': 'crimson-night', 'font': 'system'})
+            removed = sdmp3_state.load_settings(
+                sdmp3_themes.theme_ids(), sdmp3_themes.DEFAULT_THEME,
+                theme_aliases=sdmp3_themes.THEME_ALIASES)
+            self.assertEqual(removed['theme'], 'strict-dark')
             sdmp3_state.save_settings({'theme': 'catppuccin-mocha', 'font': 'system'})
             cat = sdmp3_state.load_settings(
                 sdmp3_themes.theme_ids(), sdmp3_themes.DEFAULT_THEME,
                 theme_aliases=sdmp3_themes.THEME_ALIASES)
             self.assertEqual(cat['theme'], 'strict-dark')
-            sdmp3_state.save_settings({'theme': 'aurora-night', 'font': 'system'})
-            aurora = sdmp3_state.load_settings(
-                sdmp3_themes.theme_ids(), sdmp3_themes.DEFAULT_THEME,
-                theme_aliases=sdmp3_themes.THEME_ALIASES)
-            self.assertEqual(aurora['theme'], 'crimson-night')
 
     def test_legacy_custom_colors_and_retired_theme_are_removed(self):
         with tempfile.TemporaryDirectory() as state_dir, \
