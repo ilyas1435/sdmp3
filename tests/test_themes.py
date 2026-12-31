@@ -56,6 +56,19 @@ class ThemePaletteTests(unittest.TestCase):
                 rgb = '#%02X%02X%02X' % tuple(int(part) for part in match.groups())
                 self.assertIn(rgb, allowed, name)
 
+    def test_strict_dark_green_restores_green_palette_with_gold_folders(self):
+        tokens = sdmp3_themes.theme_tokens('strict-dark-green')
+        self.assertEqual(tokens['--bg-main'], '#090D16')
+        self.assertEqual(tokens['--bg-surface'], '#111827')
+        self.assertEqual(tokens['--accent-primary'], '#10B981')
+        self.assertEqual(tokens['--accent-2'], '#06B6D4')
+        self.assertEqual(tokens['--accent-secondary'], '#E7C697')
+        self.assertEqual(tokens['--text-primary'], '#F3F4F6')
+        self.assertEqual(tokens['--text-muted'], '#9CA3AF')
+        names = {item['id']: item['name'] for item in sdmp3_themes._THEME_DEFS}
+        self.assertEqual(names['strict-dark'], 'داكن صارم أزرق')
+        self.assertEqual(names['strict-dark-green'], 'داكن صارم أخضر')
+
     def test_original_palette_remains_unchanged(self):
         definitions = {item['id']: item for item in sdmp3_themes._THEME_DEFS}
         palette = {key: definitions['coffee-blues'][key]
@@ -90,7 +103,7 @@ class ThemePaletteTests(unittest.TestCase):
         self.assertTrue(sdmp3_themes.REMOVED_THEME_IDS.isdisjoint(ids))
         self.assertTrue({
             'aurora-night', 'cobalt-evening', 'sage-evening', 'cloud-azure',
-            'strict-dark',
+            'strict-dark', 'strict-dark-green',
         }.issubset(ids))
         self.assertNotIn('azurite', ids)
         self.assertNotIn('harbor-night', ids)
