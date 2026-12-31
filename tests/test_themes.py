@@ -13,14 +13,19 @@ import sdmp3_themes
 
 
 class ThemePaletteTests(unittest.TestCase):
-    def test_zip_icons_use_readable_orange_in_every_theme(self):
+    def test_file_icons_are_readable_and_never_use_danger_for_audio(self):
         for definition in sdmp3_themes._THEME_DEFS:
             with self.subTest(theme=definition['id']):
-                color = sdmp3_themes.theme_tokens(definition['id'])['--file-archive']
-                self.assertIn(color, ('#b45309', '#fb923c'))
-                for surface in ('card', 'field'):
-                    self.assertGreaterEqual(
-                        sdmp3_themes.contrast_ratio(color, definition[surface]), 3)
+                tokens = sdmp3_themes.theme_tokens(definition['id'])
+                archive = tokens['--file-archive']
+                audio = tokens['--file-audio']
+                self.assertNotEqual(audio, tokens['--danger'])
+                for color in (archive, audio):
+                    for surface in ('card', 'field'):
+                        self.assertGreaterEqual(
+                            sdmp3_themes.contrast_ratio(color, definition[surface]), 3)
+                if not definition.get('accent_3'):
+                    self.assertIn(archive, ('#b45309', '#fb923c'))
 
     def test_original_palette_remains_unchanged(self):
         definitions = {item['id']: item for item in sdmp3_themes._THEME_DEFS}

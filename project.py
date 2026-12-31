@@ -4538,11 +4538,11 @@ HTML_TEMPLATE = """
         .tool-search-wrap input:focus { border-color:var(--accent); box-shadow:0 0 0 3px var(--accent-soft); }
         .tool-cards { display:grid; grid-template-columns:repeat(auto-fit, minmax(120px, 1fr)); gap:10px; padding:2px; }
         .tool-card { --tool-accent:var(--accent-text); --tool-soft:var(--accent-soft); --tool-line:var(--accent-line); display:flex; flex-direction:column; align-items:center; justify-content:center; gap:9px; width:100%; min-height:108px; text-align:center; padding:15px 10px; border-radius:14px; border:1px solid var(--tool-line); background:var(--surface-field); color:var(--text); cursor:pointer; font-family:inherit; transition:border-color .15s, background-color .15s, transform .12s; }
-        .tool-card.tone-1 { --tool-accent:var(--kind-internal-ink); --tool-soft:var(--kind-internal-soft); --tool-line:var(--kind-internal-line); }
-        .tool-card.tone-2 { --tool-accent:var(--kind-sdcard-ink); --tool-soft:var(--kind-sdcard-soft); --tool-line:var(--kind-sdcard-line); }
-        .tool-card.tone-3 { --tool-accent:var(--kind-usb-ink); --tool-soft:var(--kind-usb-soft); --tool-line:var(--kind-usb-line); }
-        .tool-card.tone-4 { --tool-accent:var(--kind-card-ink); --tool-soft:var(--kind-card-soft); --tool-line:var(--kind-card-line); }
-        .tool-card.tone-5 { --tool-accent:var(--warning); --tool-soft:var(--warning-soft); --tool-line:var(--warning-line); }
+        .tool-card.tone-1 { --tool-accent:var(--accent-2-text); --tool-soft:var(--accent-2-soft); --tool-line:var(--accent-2-line); }
+        .tool-card.tone-2 { --tool-accent:var(--accent-3-text); --tool-soft:var(--accent-3-soft); --tool-line:var(--accent-3-line); }
+        .tool-card.tone-3 { --tool-accent:var(--kind-card-ink); --tool-soft:var(--kind-card-soft); --tool-line:var(--kind-card-line); }
+        .tool-card.tone-4 { --tool-accent:var(--warning); --tool-soft:var(--warning-soft); --tool-line:var(--warning-line); }
+        .tool-card.tone-5 { --tool-accent:var(--success); --tool-soft:var(--ok-soft); --tool-line:var(--ok-line); }
         .tool-card:hover, .tool-card:focus-visible { border-color:var(--tool-accent); background:var(--tool-soft); outline:none; }
         .tool-card:active { transform:scale(.98); }
         .tool-card-icon { flex:0 0 auto; width:48px; height:48px; display:flex; align-items:center; justify-content:center; border-radius:13px; background:var(--tool-soft); border:1px solid var(--tool-line); color:var(--tool-accent); }

@@ -232,10 +232,16 @@ def build_tokens(defn):
         '--radius': defn.get('radius', '12px'),
     }
 
-    # Archives have their own orange mark, readable on light and dark surfaces.
-    tokens['--file-audio'] = defn['danger']
-    tokens['--file-archive'] = (
-        '#b45309' if relative_luminance(defn['card']) > 0.4 else '#fb923c')
+    # File icons carry the three theme accents, never the danger red: a music
+    # folder full of red 'error' icons was the real reason dark themes clashed.
+    # Audio = secondary accent (or primary), archives = tertiary accent, with
+    # the old readable orange as the fallback for presets without a third hue.
+    tokens['--file-audio'] = defn.get('accent_2', defn['accent'])
+    if defn.get('accent_3'):
+        tokens['--file-archive'] = defn['accent_3']
+    else:
+        tokens['--file-archive'] = (
+            '#b45309' if relative_luminance(defn['card']) > 0.4 else '#fb923c')
 
     # Accent family: all four alphas come from the same hue. The two optional
     # companion accents (2 = warm secondary, 3 = cool tertiary) let a theme use
