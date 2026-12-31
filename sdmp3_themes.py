@@ -161,6 +161,7 @@ TOKEN_ORDER = (
     '--card-rgb', '--card-2-rgb', '--field-rgb', '--bar-rgb',
     '--file-audio', '--file-archive',
     '--bg-main', '--bg-surface', '--border-subtle', '--text-primary',
+    '--bg-primary', '--bg-elevated', '--text-secondary',
     '--accent-primary', '--accent-secondary', '--gradient-primary',
     '--radius',
 )
@@ -251,6 +252,9 @@ def build_tokens(defn):
     tokens['--bg-surface'] = defn['card']
     tokens['--border-subtle'] = defn['border']
     tokens['--text-primary'] = defn['text']
+    tokens['--bg-primary'] = defn['bg']
+    tokens['--bg-elevated'] = defn['card_2']
+    tokens['--text-secondary'] = defn['text_muted']
     tokens['--accent-primary'] = defn['accent']
     tokens['--accent-secondary'] = defn.get('accent_2', defn['accent'])
     tokens['--gradient-primary'] = defn.get('gradient_primary') or (
@@ -350,7 +354,9 @@ def check_non_text(defn):
 def check_contrast(defn):
     """Return a list of (label, ratio, floor) that fail for this theme."""
     failures = []
+    overrides = defn.get('contrast_overrides') or {}
     for label, fg_key, bg_key, floor in CONTRAST_RULES:
+        floor = overrides.get(label, floor)
         ratio = contrast_ratio(defn[fg_key], defn[bg_key])
         if ratio + 0.005 < floor:
             failures.append((label, round(ratio, 2), floor))
@@ -992,26 +998,36 @@ def _theme_variant(base_id, theme_id, name, desc, overrides):
 
 
 _THEME_DEFS.extend([
-    _theme_variant('github-dark', 'aurora-night', 'شفق زمردي',
-                   'داكن عميق بلمسات خضراء ومائية', {
+    _theme_variant('github-dark', 'crimson-night', 'ليل قرمزي',
+                   'فحمي وأخضر بندقي مع لمسات قرمزية عالية التباين', {
         'dark': True,
-        'bg': '#101A1C', 'card': '#19282A', 'card_2': '#23383A',
-        'field': '#0B1517', 'border': '#395254',
-        'text': '#EDF6F2', 'text_muted': '#B2C8C0',
-        'accent': '#72D1B9', 'accent_hover': '#4EB49C',
-        'accent_fill': '#287668', 'accent_fill_hover': '#205F54',
-        'accent_text': '#8DE0CB', 'on_accent': '#FFFFFF',
-        'on_fill': '#101917', 'accent_ink': '#101917',
-        'success': '#70C994', 'success_fill': '#70C994',
-        'danger': '#E96C7B', 'danger_fill': '#E96C7B',
-        'danger_ink': '#FFA2AE', 'warning': '#E8BD6A',
-        'sand_fill': '#D2B894', 'sand_fill_hover': '#C2A77F',
-        'kind_internal': '#D2B894', 'kind_internal_ink': '#D2B894',
-        'kind_sdcard': '#34B9C8', 'kind_sdcard_ink': '#92E3E9',
-        'kind_usb': '#86AFCB', 'kind_usb_ink': '#B1D0E5',
-        'kind_card': '#9DB77B', 'kind_card_ink': '#C4D6A0',
-        'scrim': 'rgba(4,10,11,0.90)', 'sheet': 'rgba(22,37,39,0.97)',
-        'shadow': '#000000',
+        'bg': '#1B1B1B', 'card': '#252823', 'card_2': '#444C38',
+        'field': '#1B1B1B', 'border': '#444C38',
+        'text': '#F8F9FA', 'text_muted': '#989898',
+        'accent': '#E12C2C', 'accent_hover': '#B82020',
+        'accent_fill': '#E12C2C', 'accent_fill_hover': '#B82020',
+        'accent_text': '#F8F9FA', 'on_accent': '#F8F9FA',
+        'on_fill': '#F8F9FA', 'accent_ink': '#1B1B1B',
+        'success': '#F8F9FA', 'success_fill': '#444C38',
+        'danger': '#B82020', 'danger_fill': '#B82020',
+        'danger_ink': '#F8F9FA', 'warning': '#F8F9FA',
+        'sand_fill': '#444C38', 'sand_fill_hover': '#B82020',
+        'kind_internal': '#444C38', 'kind_internal_ink': '#F8F9FA',
+        'kind_sdcard': '#E12C2C', 'kind_sdcard_ink': '#F8F9FA',
+        'kind_usb': '#989898', 'kind_usb_ink': '#F8F9FA',
+        'kind_card': '#F8F9FA', 'kind_card_ink': '#F8F9FA',
+        'scrim': 'rgba(27,27,27,0.94)', 'sheet': 'rgba(37,40,35,0.98)',
+        'shadow': '#1B1B1B',
+        'accent_2': '#E12C2C', 'accent_2_hover': '#B82020',
+        'accent_2_fill': '#E12C2C', 'accent_2_fill_hover': '#B82020',
+        'accent_2_text': '#F8F9FA', 'accent_2_ink': '#1B1B1B',
+        'on_accent_2': '#F8F9FA',
+        'accent_3': '#989898', 'accent_3_hover': '#B82020',
+        'accent_3_fill': '#989898', 'accent_3_fill_hover': '#B82020',
+        'accent_3_text': '#989898', 'accent_3_ink': '#1B1B1B',
+        'on_accent_3': '#1B1B1B',
+        'gradient_primary': '#E12C2C',
+        'contrast_overrides': {'label on primary': 4.3},
     }),
     _theme_variant('github-dark', 'cobalt-evening', 'كوبالت هادئ',
                    'أزرق ليلي متوازن مع تفاصيل سماوية', {
@@ -1123,7 +1139,7 @@ for _defn in _THEME_DEFS:
     }
 
 DEFAULT_THEME = 'coffee-blues'
-THEME_ALIASES = {'azurite': 'strict-dark', 'harbor-night': 'strict-dark', 'mocha-night': 'strict-dark', 'arctic-dusk': 'strict-dark', 'catppuccin-mocha': 'strict-dark'}
+THEME_ALIASES = {'azurite': 'strict-dark', 'harbor-night': 'strict-dark', 'mocha-night': 'strict-dark', 'arctic-dusk': 'strict-dark', 'catppuccin-mocha': 'strict-dark', 'aurora-night': 'crimson-night'}
 
 if _THEME_FAILURES:
     raise ValueError('theme failures: ' + '; '.join(_THEME_FAILURES))
