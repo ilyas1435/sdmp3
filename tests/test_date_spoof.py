@@ -257,5 +257,46 @@ class DateSpoofTests(unittest.TestCase):
         self.assertFalse(ds.scrub_metadata_dates(os.path.join(self.tmp, 'none'), 1683356889))
 
 
+    def test_random_spoof_timestamp_covers_2020_to_2022_randomly(self):
+        lo = int(datetime.datetime(2020, 1, 1).timestamp())
+        hi = int(datetime.datetime(2022, 12, 31, 23, 59, 59).timestamp())
+        values = [project.random_spoof_timestamp() for _ in range(300)]
+        self.assertTrue(all(isinstance(v, int) for v in values))
+        self.assertTrue(all(lo <= v <= hi for v in values))
+        dates = [datetime.datetime.fromtimestamp(v) for v in values]
+        self.assertEqual({d.year for d in dates}, {2020, 2021, 2022})
+        self.assertGreater(len({d.month for d in dates}), 6)
+        self.assertGreater(len({d.day for d in dates}), 20)
+
+    def test_spoof_paths_only_touches_copied_files_and_folders(self):
+        copy_dir = os.path.join(self.tmp, 'مجلد منسوخ')
+        os.makedirs(copy_dir)
+        copied = os.path.join(copy_dir, 'ملف.mp3')
+        with open(copied, 'wb') as handle:
+            handle.write(b'copied')
+        unrelated = os.path.join(self.tmp, 'قديم.txt')
+        with open(unrelated, 'wb') as handle:
+            handle.write(b'unrelated')
+        old = datetime.datetime(2015, 2, 3, 4, 5, 6).timestamp()
+        os.utime(unrelated, (old, old))
+        before = os.stat(unrelated)
+
+        lo = int(datetime.datetime(2020, 1, 1).timestamp())
+        hi = int(datetime.datetime(2022, 12, 31, 23, 59, 59).timestamp())
+        totals = []
+        done, error = project.spoof_paths(
+            [copied], [copy_dir], on_total=totals.append)
+        self.assertIsNone(error)
+        self.assertEqual(done, 2)
+        self.assertEqual(totals, [2])
+        for path in (copied, copy_dir):
+            st = os.stat(path)
+            self.assertTrue(lo <= int(st.st_mtime) <= hi)
+            self.assertTrue(lo <= int(st.st_atime) <= hi)
+        after = os.stat(unrelated)
+        self.assertEqual(after.st_atime_ns, before.st_atime_ns)
+        self.assertEqual(after.st_mtime_ns, before.st_mtime_ns)
+
+
 if __name__ == '__main__':
     unittest.main()

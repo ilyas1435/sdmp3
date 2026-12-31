@@ -2013,6 +2013,62 @@ class ResumeCopyTests(unittest.TestCase):
             self.assertEqual(fh.read(), b'B' * 16)
 
 
+    def test_resume_forces_verification_even_when_request_disables_it(self):
+        os.makedirs(os.path.dirname(self.first_out))
+        with open(self.first_out, 'wb') as fh:
+            fh.write(b'A' * 24)
+        with mock.patch.object(project, 'has_enough_space', return_value=True), \
+                mock.patch.object(project, 'acquire_wakelock'), \
+                mock.patch.object(project, 'release_wakelock'), \
+                mock.patch.object(project, 'invalidate_cache_for_path'), \
+                mock.patch.object(project, 'flush_destination', return_value=''):
+            project.copy_thread_task(
+                [self.folder], self.dest, verify=False, verify_content=False,
+                resume=True)
+            snapshot = project.get_state_snapshot()
+        self.assertEqual(snapshot['status'], 'done', snapshot)
+        self.assertEqual(snapshot['verify_total'], 2, snapshot)
+        self.assertEqual(snapshot['verified'], 2, snapshot)
+        self.assertEqual(snapshot['verify_failed'], [], snapshot)
+
+    def test_auto_spoof_spoofs_only_copied_tree_not_unrelated_destination(self):
+        import datetime
+        unrelated = os.path.join(self.dest, 'already-there.mp3')
+        with open(unrelated, 'wb') as fh:
+            fh.write(b'keep me')
+        old = 1430000000
+        os.utime(unrelated, (old, old))
+        before = os.stat(unrelated)
+        previous = project.APP_SETTINGS.get('auto_spoof')
+        project.APP_SETTINGS['auto_spoof'] = True
+        try:
+            with mock.patch.object(project, 'has_enough_space', return_value=True), \
+                    mock.patch.object(project, 'acquire_wakelock'), \
+                    mock.patch.object(project, 'release_wakelock'), \
+                    mock.patch.object(project, 'invalidate_cache_for_path'), \
+                    mock.patch.object(project, 'flush_destination', return_value=''):
+                project.copy_thread_task([self.folder], self.dest, verify=True)
+                snapshot = project.get_state_snapshot()
+        finally:
+            if previous is None:
+                project.APP_SETTINGS.pop('auto_spoof', None)
+            else:
+                project.APP_SETTINGS['auto_spoof'] = previous
+        self.assertEqual(snapshot['status'], 'done', snapshot)
+        self.assertEqual(snapshot['spoof_error'], '', snapshot)
+        self.assertEqual(snapshot['spoof_total'], 3, snapshot)
+        self.assertEqual(snapshot['spoof_done'], 3, snapshot)
+        lo = int(datetime.datetime(2020, 1, 1).timestamp())
+        hi = int(datetime.datetime(2022, 12, 31, 23, 59, 59).timestamp())
+        for path in (self.first_out, self.second_out,
+                     os.path.dirname(self.first_out)):
+            stamp = os.stat(path).st_mtime
+            self.assertTrue(lo <= int(stamp) <= hi, (path, stamp))
+        after = os.stat(unrelated)
+        self.assertEqual(after.st_atime_ns, before.st_atime_ns)
+        self.assertEqual(after.st_mtime_ns, before.st_mtime_ns)
+
+
 class NaturalSortKeyTests(unittest.TestCase):
     """Superscript digits (³, ²) are isdigit() but not parseable by int()."""
 

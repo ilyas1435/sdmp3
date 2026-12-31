@@ -895,12 +895,13 @@ def apply_spoof_time(path, timestamp):
             return False
 
 
+SPOOF_RANGE_START = int(datetime.datetime(2020, 1, 1, 0, 0, 0).timestamp())
+SPOOF_RANGE_END = int(datetime.datetime(2022, 12, 31, 23, 59, 59).timestamp())
+
+
 def random_spoof_timestamp():
-    """A random local minute in 2023, matching the page's manual date default."""
-    start = datetime.datetime(2023, 1, 1, 0, 0)
-    end = datetime.datetime(2023, 12, 31, 23, 59)
-    seconds = int((end - start).total_seconds())
-    return int((start + datetime.timedelta(seconds=random.randint(0, seconds))).timestamp())
+    """A random local date+time across 2020..2022 (random month, day, time)."""
+    return random.randint(SPOOF_RANGE_START, SPOOF_RANGE_END)
 
 
 def _path_under_any(path, roots):
@@ -966,6 +967,15 @@ def spoof_tree(dest_path, start_ts, on_progress=None, cancelled=None, skip_roots
             on_total(total)
 
         current = int(start_ts)
+        bounded = SPOOF_RANGE_START <= current <= SPOOF_RANGE_END
+        span = SPOOF_RANGE_END - SPOOF_RANGE_START + 1
+
+        def next_current(value):
+            value += 60
+            if bounded and value > SPOOF_RANGE_END:
+                value = SPOOF_RANGE_START + ((value - SPOOF_RANGE_START) % span)
+            return value
+
         for root, dirs, files in reversed(levels):
             for name in files:
                 if cancelled is not None and cancelled():
@@ -973,7 +983,7 @@ def spoof_tree(dest_path, start_ts, on_progress=None, cancelled=None, skip_roots
                 p = os.path.join(root, name)
                 # Scrub embedded dates + set old atime/mtime in one fast pass.
                 if scrub_and_spoof(p, current):
-                    current += 60
+                    current = next_current(current)
                     done += 1
                     if on_progress is not None:
                         on_progress(p)
@@ -982,7 +992,7 @@ def spoof_tree(dest_path, start_ts, on_progress=None, cancelled=None, skip_roots
                     return done, None
                 p = os.path.join(root, name)
                 if apply_spoof_time(p, current):
-                    current += 60
+                    current = next_current(current)
                     done += 1
                     if on_progress is not None:
                         on_progress(p)
@@ -994,6 +1004,57 @@ def spoof_tree(dest_path, start_ts, on_progress=None, cancelled=None, skip_roots
                 done += 1
                 if on_progress is not None:
                     on_progress(dest_path)
+        return done, None
+    except Exception as exc:
+        return done, str(exc)
+
+
+def spoof_paths(file_targets, dir_targets, on_progress=None, cancelled=None,
+                on_total=None):
+    """Spoof only the copied files/folders (not the whole destination).
+
+    Each item gets its own random date across 2020..2022 so names and dates are
+    not predictably sequential. Folders are stamped bottom-up after their files.
+    """
+    done = 0
+    try:
+        files = []
+        seen_files = set()
+        for path in file_targets or ():
+            if not path or path in seen_files:
+                continue
+            seen_files.add(path)
+            if os.path.islink(path) or not os.path.isfile(path):
+                continue
+            files.append(path)
+        dirs = []
+        seen_dirs = set()
+        for path in dir_targets or ():
+            if not path or path in seen_dirs:
+                continue
+            seen_dirs.add(path)
+            if os.path.islink(path) or not os.path.isdir(path):
+                continue
+            dirs.append(path)
+        dirs.sort(key=lambda p: p.count(os.sep), reverse=True)
+        total = len(files) + len(dirs)
+        if on_total is not None:
+            on_total(total)
+
+        for path in files:
+            if cancelled is not None and cancelled():
+                return done, None
+            if scrub_and_spoof(path, random_spoof_timestamp()):
+                done += 1
+                if on_progress is not None:
+                    on_progress(path)
+        for path in dirs:
+            if cancelled is not None and cancelled():
+                return done, None
+            if apply_spoof_time(path, random_spoof_timestamp()):
+                done += 1
+                if on_progress is not None:
+                    on_progress(path)
         return done, None
     except Exception as exc:
         return done, str(exc)
@@ -2318,7 +2379,9 @@ def copy_thread_task(paths, dest, excludes=None, groups=None, verify=True,
                      verify_content=False, resume=False, segments=None):
     power_warning = acquire_wakelock()
     verify_content = bool(verify_content)
-    verify = bool(verify or verify_content)
+    # A resumed copy always re-verifies every planned file (including skipped
+    # complete ones): never trust a previous run's counters or unverified files.
+    verify = bool(verify or verify_content or resume)
     verify_mode = 'content' if verify_content else ('size' if verify else 'off')
     reset_state(status='copying', action='copy', start_time=time.time(),
                 phase='resuming' if resume else 'planning', verify_mode=verify_mode,
@@ -2934,6 +2997,7 @@ def copy_thread_task(paths, dest, excludes=None, groups=None, verify=True,
                 seen_spoof = {'n': 0, 'last': 0.0, 'total': 0}
 
                 def on_auto_total(total):
+                    nonlocal spoof_total
                     seen_spoof['total'] = total
                     spoof_total = total
                     set_state(spoof_total=total)
@@ -2948,10 +3012,30 @@ def copy_thread_task(paths, dest, excludes=None, groups=None, verify=True,
                         set_state(spoof_done=seen_spoof['n'], progress=99,
                                   file=os.path.basename(p or ''))
 
-                spoof_done, spoof_error = spoof_tree(
-                    dest, random_spoof_timestamp(), on_progress=on_auto_spoof,
-                    cancelled=is_cancelled, skip_roots=paths,
-                    on_total=on_auto_total)
+                target_files = [p for p in planned_files.keys() if p and p != dest]
+                target_dirs = set()
+                for task in tasks:
+                    try:
+                        _src, target, kind = task
+                    except (TypeError, ValueError):
+                        continue
+                    if (kind in ('dir', 'zip') and target and target != dest
+                            and os.path.isdir(target) and not os.path.islink(target)):
+                        target_dirs.add(target)
+                dest_prefix = dest.rstrip(os.sep) + os.sep
+                for path in target_files:
+                    parent = os.path.dirname(path)
+                    while (parent and parent != dest
+                           and parent.startswith(dest_prefix)):
+                        if os.path.isdir(parent) and not os.path.islink(parent):
+                            target_dirs.add(parent)
+                        nxt = os.path.dirname(parent)
+                        if nxt == parent:
+                            break
+                        parent = nxt
+                spoof_done, spoof_error = spoof_paths(
+                    target_files, target_dirs, on_progress=on_auto_spoof,
+                    cancelled=is_cancelled, on_total=on_auto_total)
                 # spoof_tree() reports success as None; the state contract (and
                 # the JS that renders it) uses the empty string for "no error".
                 spoof_error = spoof_error or ''
@@ -8865,6 +8949,7 @@ HTML_TEMPLATE = """
         // search folder. Restoring after the tree has been requested keeps the
         // checkboxes in sync with the rows that arrive a moment later.
         runInitSafely(restoreUiState);
+        runInitSafely(restoreRememberedCopyRequest);
         runInitSafely(function() { if (!searchScopePath) setSearchScope(currentSourceRoot, false); });
         runInitSafely(checkTransferStatus);
         runInitSafely(checkActiveToolJob);
@@ -9000,9 +9085,9 @@ HTML_TEMPLATE = """
     }
 
     function generateRandomSpoofDate() {
-        // Default spoof year is 2023 (random day + time inside that year).
-        let start = new Date(2023, 0, 1).getTime();
-        let end = new Date(2023, 11, 31, 23, 59).getTime();
+        // Default spoof date is random across 2020..2022 (month, day and time).
+        let start = new Date(2020, 0, 1).getTime();
+        let end = new Date(2022, 11, 31, 23, 59, 59).getTime();
         let randDate = new Date(start + Math.random() * (end - start));
         let tzoffset = randDate.getTimezoneOffset() * 60000;
         let localISOTime = (new Date(randDate - tzoffset)).toISOString().slice(0, 16);
@@ -11797,6 +11882,7 @@ HTML_TEMPLATE = """
             confirm_extract: !!confirmExtract
         };
         lastCopyRequest = Object.assign({}, reqData);
+        rememberCopyRequest(lastCopyRequest);
 
         fetch('/transfer/start', {
             method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(reqData)
@@ -11818,6 +11904,26 @@ HTML_TEMPLATE = """
             if(data.error) showInlineError('تعذر بدء النسخ: ' + data.error);
             else { showProgressModal(); checkTransferStatus(); }
         });
+    }
+
+    const LAST_COPY_REQUEST_KEY = 'sdmp3_last_copy_request';
+
+    function rememberCopyRequest(request) {
+        try {
+            localStorage.setItem(LAST_COPY_REQUEST_KEY, JSON.stringify(request));
+        } catch (err) {}
+    }
+
+    function restoreRememberedCopyRequest() {
+        try {
+            let raw = localStorage.getItem(LAST_COPY_REQUEST_KEY);
+            if (!raw) return;
+            let saved = JSON.parse(raw);
+            if (saved && typeof saved === 'object' && saved.dest &&
+                Array.isArray(saved.paths)) {
+                lastCopyRequest = saved;
+            }
+        } catch (err) {}
     }
 
     // Resume is a new request over the same selection, not a byte-level undo.
