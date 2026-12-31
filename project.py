@@ -6812,6 +6812,7 @@ HTML_TEMPLATE = """
         let at = typeof index === 'number' ? Math.max(0, Math.min(index, target.length)) : target.length;
         target.splice(at, 0, node);
         if (container && container.kind === 'created') queueCollapsed.delete(container.id);
+        if (container && container.kind === 'path' && container.isDir) selectedBrowseExpanded.add(container.path);
         renderGroupUI();
         return true;
     }
@@ -11035,6 +11036,15 @@ HTML_TEMPLATE = """
                 renderQueueNodes(node.children, depth + 1, wrap, orderPositions);
                 out.appendChild(wrap);
                 return;
+            }
+            // A selected source folder can also hold planned children (a created
+            // folder or another selected root dropped into it). They belong to the
+            // plan, so render them before the read-only source contents; otherwise
+            // the count badge would show items that are nowhere in the tree.
+            if ((node.children || []).length) {
+                let planWrap = queueEl('div', 'queue-children queue-depth-' + Math.min(depth + 1, 3));
+                renderQueueNodes(node.children, depth + 1, planWrap, orderPositions);
+                out.appendChild(planWrap);
             }
             // A selected source folder shows its real contents read-only: that is
             // how an element inside it can be excluded from the copy.

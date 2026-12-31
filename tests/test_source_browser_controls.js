@@ -470,6 +470,35 @@ async function main() {
         })()`);
         await waitFor(`excludedPaths.has(${JSON.stringify(data.childFolder)})`);
         assert.equal(await evaluate(`isPathSelected(${JSON.stringify(data.deepFolder)})`), false);
+        const pathFolderChild = await evaluate(`(() => {
+            selectedPaths.clear(); excludedPaths.clear(); queueTree = [];
+            selectedPaths.set(${JSON.stringify(data.container)}, true);
+            selectedBrowseCache.set(${JSON.stringify(data.container)}, [
+                {path:${JSON.stringify(data.childFolder)}, name:'Audio', is_dir:true},
+                {path:${JSON.stringify(data.childFile)}, name:'track.mp3', is_dir:false}
+            ]);
+            const parent = makePathNode(${JSON.stringify(data.container)}, true);
+            queueTree = [parent];
+            const child = makeCreatedNode('داخل المصدر');
+            parent.children.push(child);
+            moveQueueNode(child, parent);
+            renderSelectedRows();
+            const row = document.querySelector('#selectedList .queue-node.is-created');
+            const parentRow = document.querySelector('#selectedList .queue-node[data-path=' +
+                CSS.escape(${JSON.stringify(data.container)}) + ']');
+            return {
+                childVisible: !!row && row.textContent.includes('داخل المصدر'),
+                parentOpen: parentRow && parentRow.querySelector('.selected-browse-toggle')
+                    .classList.contains('open'),
+                parentExpanded: selectedBrowseExpanded.has(${JSON.stringify(data.container)}),
+                count: parentRow ? (parentRow.querySelector('.queue-node-count') || {}).textContent : null
+            };
+        })()`);
+        assert.equal(pathFolderChild.childVisible, true, JSON.stringify(pathFolderChild));
+        assert.equal(pathFolderChild.parentOpen, true, JSON.stringify(pathFolderChild));
+        assert.equal(pathFolderChild.parentExpanded, true, JSON.stringify(pathFolderChild));
+        assert.equal(pathFolderChild.count, '1', JSON.stringify(pathFolderChild));
+
         const backgroundUi = await evaluate(`(async () => {
             openSettings();
             showSettingsTab('index');
