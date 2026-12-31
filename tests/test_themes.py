@@ -27,6 +27,18 @@ class ThemePaletteTests(unittest.TestCase):
                 if not definition.get('accent_3'):
                     self.assertIn(archive, ('#b45309', '#fb923c'))
 
+    def test_strict_dark_exposes_exact_contract_variables(self):
+        tokens = sdmp3_themes.theme_tokens('strict-dark')
+        self.assertEqual(tokens['--bg-main'], '#090D16')
+        self.assertEqual(tokens['--bg-surface'], '#111827')
+        self.assertEqual(tokens['--border-subtle'], '#1F2937')
+        self.assertEqual(tokens['--accent-primary'], '#10B981')
+        self.assertEqual(tokens['--accent-secondary'], '#06B6D4')
+        self.assertEqual(tokens['--text-primary'], '#F3F4F6')
+        self.assertEqual(tokens['--text-muted'], '#9CA3AF')
+        self.assertEqual(tokens['--gradient-primary'],
+                         'linear-gradient(135deg, #10B981 0%, #06B6D4 100%)')
+
     def test_original_palette_remains_unchanged(self):
         definitions = {item['id']: item for item in sdmp3_themes._THEME_DEFS}
         palette = {key: definitions['coffee-blues'][key]
@@ -61,14 +73,15 @@ class ThemePaletteTests(unittest.TestCase):
         self.assertTrue(sdmp3_themes.REMOVED_THEME_IDS.isdisjoint(ids))
         self.assertTrue({
             'aurora-night', 'cobalt-evening', 'sage-evening', 'cloud-azure',
-            'catppuccin-mocha',
+            'strict-dark',
         }.issubset(ids))
         self.assertNotIn('azurite', ids)
         self.assertNotIn('harbor-night', ids)
         self.assertNotIn('mocha-night', ids)
         self.assertNotIn('arctic-dusk', ids)
-        for old_id in ('azurite', 'harbor-night', 'mocha-night', 'arctic-dusk'):
-            self.assertEqual(sdmp3_themes.THEME_ALIASES.get(old_id), 'catppuccin-mocha')
+        self.assertNotIn('catppuccin-mocha', ids)
+        for old_id in ('azurite', 'harbor-night', 'mocha-night', 'arctic-dusk', 'catppuccin-mocha'):
+            self.assertEqual(sdmp3_themes.THEME_ALIASES.get(old_id), 'strict-dark')
         self.assertEqual(sdmp3_themes.DEFAULT_THEME, 'coffee-blues')
 
     def test_theme_setting_round_trips_and_returns_matching_swatches(self):
@@ -92,22 +105,27 @@ class ThemePaletteTests(unittest.TestCase):
                 project.font_size_ids(), project.DEFAULT_FONT_SIZE)
             self.assertEqual(restored['theme'], 'aurora-night')
 
-    def test_previous_dark_settings_migrate_to_catppuccin_mocha(self):
+    def test_previous_dark_settings_migrate_to_strict_dark(self):
         with tempfile.TemporaryDirectory() as state_dir, \
                 mock.patch.object(sdmp3_state, 'STATE_DIR', state_dir):
             sdmp3_state.save_settings({'theme': 'azurite', 'font': 'system'})
             loaded = sdmp3_state.load_settings(
                 sdmp3_themes.theme_ids(), sdmp3_themes.DEFAULT_THEME,
                 theme_aliases=sdmp3_themes.THEME_ALIASES)
-            self.assertEqual(loaded['theme'], 'catppuccin-mocha')
+            self.assertEqual(loaded['theme'], 'strict-dark')
             saved = sdmp3_state.load_settings(
                 sdmp3_themes.theme_ids(), sdmp3_themes.DEFAULT_THEME)
-            self.assertEqual(saved['theme'], 'catppuccin-mocha')
+            self.assertEqual(saved['theme'], 'strict-dark')
             sdmp3_state.save_settings({'theme': 'harbor-night', 'font': 'system'})
             migrated = sdmp3_state.load_settings(
                 sdmp3_themes.theme_ids(), sdmp3_themes.DEFAULT_THEME,
                 theme_aliases=sdmp3_themes.THEME_ALIASES)
-            self.assertEqual(migrated['theme'], 'catppuccin-mocha')
+            self.assertEqual(migrated['theme'], 'strict-dark')
+            sdmp3_state.save_settings({'theme': 'catppuccin-mocha', 'font': 'system'})
+            cat = sdmp3_state.load_settings(
+                sdmp3_themes.theme_ids(), sdmp3_themes.DEFAULT_THEME,
+                theme_aliases=sdmp3_themes.THEME_ALIASES)
+            self.assertEqual(cat['theme'], 'strict-dark')
 
     def test_legacy_custom_colors_and_retired_theme_are_removed(self):
         with tempfile.TemporaryDirectory() as state_dir, \

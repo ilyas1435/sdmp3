@@ -160,6 +160,8 @@ TOKEN_ORDER = (
     '--rule', '--field-line', '--bar-bg', '--bar-line', '--num-font',
     '--card-rgb', '--card-2-rgb', '--field-rgb', '--bar-rgb',
     '--file-audio', '--file-archive',
+    '--bg-main', '--bg-surface', '--border-subtle', '--text-primary',
+    '--accent-primary', '--accent-secondary', '--gradient-primary',
     '--radius',
 )
 
@@ -242,6 +244,18 @@ def build_tokens(defn):
     else:
         tokens['--file-archive'] = (
             '#b45309' if relative_luminance(defn['card']) > 0.4 else '#fb923c')
+
+    # Semantic aliases matching the strict palette names requested by the UI
+    # contract. They point at the same palette entries, so no colour can drift.
+    tokens['--bg-main'] = defn['bg']
+    tokens['--bg-surface'] = defn['card']
+    tokens['--border-subtle'] = defn['border']
+    tokens['--text-primary'] = defn['text']
+    tokens['--accent-primary'] = defn['accent']
+    tokens['--accent-secondary'] = defn.get('accent_2', defn['accent'])
+    tokens['--gradient-primary'] = defn.get('gradient_primary') or (
+        'linear-gradient(135deg, {} 0%, {} 100%)'.format(
+            defn['accent'], defn.get('accent_2', defn['accent'])))
 
     # Accent family: all four alphas come from the same hue. The two optional
     # companion accents (2 = warm secondary, 3 = cool tertiary) let a theme use
@@ -1054,35 +1068,35 @@ _THEME_DEFS.extend([
         'scrim': 'rgba(30,45,61,0.54)', 'sheet': 'rgba(249,252,255,0.97)',
         'shadow': '#718294',
     }),
-    _theme_variant('github-dark', 'catppuccin-mocha', 'موكا كاتبتشين',
-                   'لوحة Catppuccin Mocha الجاهزة: أخضر، بنفسجي، أزرق', {
+    _theme_variant('github-dark', 'strict-dark', 'داكن صارم',
+                   'لوحة داكنة صارمة: زمردي وأزرق سماوي فقط على كحلي عميق', {
         'dark': True,
-        'bg': '#181825', 'card': '#1E1E2E', 'card_2': '#313244',
-        'field': '#11111B', 'border': '#4C4F69',
-        'text': '#CDD6F4', 'text_muted': '#A6ADC8',
-        'accent': '#A6E3A1', 'accent_hover': '#8FD28A',
-        'accent_fill': '#A6E3A1', 'accent_fill_hover': '#8FD28A',
-        'accent_text': '#A6E3A1', 'on_accent': '#11111B',
-        'on_fill': '#11111B', 'accent_ink': '#11111B',
-        'success': '#A6E3A1', 'success_fill': '#A6E3A1',
-        'danger': '#F38BA8', 'danger_fill': '#F38BA8',
-        'danger_ink': '#F38BA8', 'warning': '#F9E2AF',
-        'sand_fill': '#CBA6F7', 'sand_fill_hover': '#B98DF0',
-        'kind_internal': '#FAB387', 'kind_internal_ink': '#FAB387',
-        'kind_sdcard': '#94E2D5', 'kind_sdcard_ink': '#94E2D5',
-        'kind_usb': '#89B4FA', 'kind_usb_ink': '#89B4FA',
-        'kind_card': '#A6E3A1', 'kind_card_ink': '#A6E3A1',
-        'scrim': 'rgba(9,9,15,0.92)', 'sheet': 'rgba(24,24,37,0.98)',
-        'shadow': '#000000',
-        'accent_2': '#CBA6F7', 'accent_2_hover': '#B98DF0',
-        'accent_2_fill': '#CBA6F7', 'accent_2_fill_hover': '#B98DF0',
-        'accent_2_text': '#CBA6F7', 'accent_2_ink': '#11111B',
-        'on_accent_2': '#11111B',
-        'accent_3': '#89B4FA', 'accent_3_hover': '#74A8E8',
-        'accent_3_fill': '#89B4FA', 'accent_3_fill_hover': '#74A8E8',
-        'accent_3_text': '#89B4FA', 'accent_3_ink': '#11111B',
-        'on_accent_3': '#11111B',
-        'non_text_contrast': True,
+        'bg': '#090D16', 'card': '#111827', 'card_2': '#1F2937',
+        'field': '#090D16', 'border': '#1F2937',
+        'text': '#F3F4F6', 'text_muted': '#9CA3AF',
+        'accent': '#10B981', 'accent_hover': '#06B6D4',
+        'accent_fill': '#10B981', 'accent_fill_hover': '#06B6D4',
+        'accent_text': '#10B981', 'on_accent': '#090D16',
+        'on_fill': '#090D16', 'accent_ink': '#090D16',
+        'success': '#10B981', 'success_fill': '#10B981',
+        'danger': '#F3F4F6', 'danger_fill': '#F3F4F6',
+        'danger_ink': '#F3F4F6', 'warning': '#9CA3AF',
+        'sand_fill': '#10B981', 'sand_fill_hover': '#06B6D4',
+        'kind_internal': '#9CA3AF', 'kind_internal_ink': '#9CA3AF',
+        'kind_sdcard': '#10B981', 'kind_sdcard_ink': '#10B981',
+        'kind_usb': '#9CA3AF', 'kind_usb_ink': '#9CA3AF',
+        'kind_card': '#06B6D4', 'kind_card_ink': '#06B6D4',
+        'scrim': 'rgba(9,13,22,0.94)', 'sheet': 'rgba(17,24,39,0.98)',
+        'shadow': '#090D16',
+        'accent_2': '#06B6D4', 'accent_2_hover': '#06B6D4',
+        'accent_2_fill': '#06B6D4', 'accent_2_fill_hover': '#06B6D4',
+        'accent_2_text': '#06B6D4', 'accent_2_ink': '#090D16',
+        'on_accent_2': '#090D16',
+        'accent_3': '#10B981', 'accent_3_hover': '#06B6D4',
+        'accent_3_fill': '#10B981', 'accent_3_fill_hover': '#06B6D4',
+        'accent_3_text': '#10B981', 'accent_3_ink': '#090D16',
+        'on_accent_3': '#090D16',
+        'gradient_primary': 'linear-gradient(135deg, #10B981 0%, #06B6D4 100%)',
     }),
 ])
 
@@ -1109,7 +1123,7 @@ for _defn in _THEME_DEFS:
     }
 
 DEFAULT_THEME = 'coffee-blues'
-THEME_ALIASES = {'azurite': 'catppuccin-mocha', 'harbor-night': 'catppuccin-mocha', 'mocha-night': 'catppuccin-mocha', 'arctic-dusk': 'catppuccin-mocha'}
+THEME_ALIASES = {'azurite': 'strict-dark', 'harbor-night': 'strict-dark', 'mocha-night': 'strict-dark', 'arctic-dusk': 'strict-dark', 'catppuccin-mocha': 'strict-dark'}
 
 if _THEME_FAILURES:
     raise ValueError('theme failures: ' + '; '.join(_THEME_FAILURES))

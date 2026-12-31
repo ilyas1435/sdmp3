@@ -3568,8 +3568,8 @@ HTML_TEMPLATE = """
            text separated by hairlines, with a tiny coloured dot carrying the
            state - a row of filled chips would out-shout the actual content. */
         .app-header { display:flex; align-items:center; gap:11px; padding: 4px 0 12px; border-bottom:1px solid var(--rule); }
-        .app-header .badge { width:36px; height:36px; border-radius:11px; background:var(--accent-soft); border:1px solid var(--accent-line); display:flex; align-items:center; justify-content:center; flex-shrink:0; }
-        .app-header .badge svg { stroke: var(--accent); width:19px; height:19px; }
+        .app-header .badge { width:36px; height:36px; border-radius:11px; background:var(--gradient-primary); border:1px solid transparent; display:flex; align-items:center; justify-content:center; flex-shrink:0; }
+        .app-header .badge svg { stroke: var(--on-accent); width:19px; height:19px; }
         .app-header .header-text { min-width:0; }
         .app-header h1 { font-size: calc(17px * var(--font-scale)); color: var(--text); margin:0; font-weight: 700; letter-spacing: -0.1px; line-height:1.3; }
         .app-header .header-actions { display:flex; align-items:center; gap:5px; margin-inline-start:auto; flex-shrink:0; }
@@ -3723,8 +3723,8 @@ HTML_TEMPLATE = """
         .btn:disabled { opacity: 0.5; cursor: not-allowed; transform: none; }
         .btn:focus-visible, .icon-btn:focus-visible, .storage-card:focus-visible, .toggle-btn:focus-visible {
             outline: 2px solid var(--accent); outline-offset: 2px; }
-        .btn-primary { background: var(--accent-fill); color: var(--on-accent); }
-        .btn-primary:hover { background: var(--accent-fill-hover); }
+        .btn-primary { background: var(--gradient-primary); color: var(--on-accent); }
+        .btn-primary:hover { filter: brightness(1.08); }
         .btn-success { background: var(--success-fill); color: var(--on-fill); }
         .btn-success:hover { filter: brightness(1.08); }
         .btn-danger { background: var(--danger-fill); color: var(--on-fill); }
@@ -3991,7 +3991,7 @@ HTML_TEMPLATE = """
         .theme-preview-row { display:flex; align-items:center; justify-content:space-between; gap:8px; min-width:0; }
         .theme-preview { display:flex; align-items:center; gap:5px; min-width:0; direction:ltr; }
         .theme-preview-chip { display:block; width:25px; height:19px; flex:0 0 auto;
-            border:1px solid var(--border); border-radius:6px; box-shadow:inset 0 0 0 1px rgba(0,0,0,.08); }
+            border:1px solid var(--border); border-radius:6px; box-shadow:inset 0 0 0 1px var(--shadow-soft); }
         #themePreviewName { min-width:0; text-align:end; overflow-wrap:anywhere; }
         .photo-background-controls { display:flex; flex-direction:column; gap:7px; }
         .photo-background-actions { display:flex; gap:7px; flex-wrap:wrap; }
@@ -4296,7 +4296,7 @@ HTML_TEMPLATE = """
             font-family:inherit; font-size:calc(12.5px * var(--font-scale)); }
         .queue-name-suggestions { position:absolute; z-index:30; top:calc(100% + 3px); inset-inline:0;
             max-height:min(320px, 40vh); overflow:auto; padding:4px; border:1px solid var(--field-line);
-            border-radius:9px; background:var(--surface-card); box-shadow:0 8px 22px rgba(0,0,0,.24); }
+            border-radius:9px; background:var(--surface-card); box-shadow:0 8px 22px var(--shadow-card); }
         .queue-name-suggestions[hidden] { display:none; }
         .queue-name-suggestion { display:block; width:100%; min-height:36px; padding:7px 9px;
             border:0; border-radius:6px; background:transparent; color:var(--text);
@@ -10518,7 +10518,7 @@ HTML_TEMPLATE = """
         let color = getComputedStyle(document.documentElement)
             .getPropertyValue('--bg').trim();
         let match = color.match(/^#([0-9a-f]{6})$/i);
-        let red = 22, green = 29, blue = 39;
+        let red = 9, green = 13, blue = 22;
         if (match) {
             red = parseInt(match[1].slice(0, 2), 16);
             green = parseInt(match[1].slice(2, 4), 16);
