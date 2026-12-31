@@ -61,13 +61,14 @@ class ThemePaletteTests(unittest.TestCase):
         self.assertTrue(sdmp3_themes.REMOVED_THEME_IDS.isdisjoint(ids))
         self.assertTrue({
             'aurora-night', 'cobalt-evening', 'sage-evening', 'cloud-azure',
-            'arctic-dusk',
+            'catppuccin-mocha',
         }.issubset(ids))
         self.assertNotIn('azurite', ids)
         self.assertNotIn('harbor-night', ids)
         self.assertNotIn('mocha-night', ids)
-        for old_id in ('azurite', 'harbor-night', 'mocha-night'):
-            self.assertEqual(sdmp3_themes.THEME_ALIASES.get(old_id), 'arctic-dusk')
+        self.assertNotIn('arctic-dusk', ids)
+        for old_id in ('azurite', 'harbor-night', 'mocha-night', 'arctic-dusk'):
+            self.assertEqual(sdmp3_themes.THEME_ALIASES.get(old_id), 'catppuccin-mocha')
         self.assertEqual(sdmp3_themes.DEFAULT_THEME, 'coffee-blues')
 
     def test_theme_setting_round_trips_and_returns_matching_swatches(self):
@@ -91,22 +92,22 @@ class ThemePaletteTests(unittest.TestCase):
                 project.font_size_ids(), project.DEFAULT_FONT_SIZE)
             self.assertEqual(restored['theme'], 'aurora-night')
 
-    def test_previous_dark_settings_migrate_to_arctic_dusk(self):
+    def test_previous_dark_settings_migrate_to_catppuccin_mocha(self):
         with tempfile.TemporaryDirectory() as state_dir, \
                 mock.patch.object(sdmp3_state, 'STATE_DIR', state_dir):
             sdmp3_state.save_settings({'theme': 'azurite', 'font': 'system'})
             loaded = sdmp3_state.load_settings(
                 sdmp3_themes.theme_ids(), sdmp3_themes.DEFAULT_THEME,
                 theme_aliases=sdmp3_themes.THEME_ALIASES)
-            self.assertEqual(loaded['theme'], 'arctic-dusk')
+            self.assertEqual(loaded['theme'], 'catppuccin-mocha')
             saved = sdmp3_state.load_settings(
                 sdmp3_themes.theme_ids(), sdmp3_themes.DEFAULT_THEME)
-            self.assertEqual(saved['theme'], 'arctic-dusk')
+            self.assertEqual(saved['theme'], 'catppuccin-mocha')
             sdmp3_state.save_settings({'theme': 'harbor-night', 'font': 'system'})
             migrated = sdmp3_state.load_settings(
                 sdmp3_themes.theme_ids(), sdmp3_themes.DEFAULT_THEME,
                 theme_aliases=sdmp3_themes.THEME_ALIASES)
-            self.assertEqual(migrated['theme'], 'arctic-dusk')
+            self.assertEqual(migrated['theme'], 'catppuccin-mocha')
 
     def test_legacy_custom_colors_and_retired_theme_are_removed(self):
         with tempfile.TemporaryDirectory() as state_dir, \
