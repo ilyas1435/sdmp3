@@ -3582,7 +3582,7 @@ HTML_TEMPLATE = """
         /* The header carries the version only. State that can be wrong (Shizuku,
            «كتابة الكارت») lives in الإعدادات › عام, so no header dot is left to
            colour — the card answer is a real write test now. */
-        .app-header #appVersionPill { color: var(--accent-text); font-weight:600; }
+        .app-header #appVersionPill { color: var(--accent-secondary); font-weight:600; }
         /* Pills used outside the header (picker badge, group chip) stay tinted by
            volume type; text uses the -ink variant so 11px labels stay legible. */
         .pill { font-size: calc(11px * var(--font-scale)); line-height: 1; padding: 6px 10px; border-radius: 999px; border: 1px solid var(--border); color: var(--text-muted); background: var(--pill-bg); white-space: nowrap; }
@@ -3600,7 +3600,7 @@ HTML_TEMPLATE = """
         .section + .section { border-top: 1px solid var(--rule); }
         .section-head { display:flex; align-items:center; gap:7px; margin-bottom:8px; }
         .section-head > .icon { width:16px; height:16px; color:var(--accent); flex-shrink:0; }
-        .section:nth-of-type(2) .section-head > .icon { color: var(--accent-2); }
+        .section:nth-of-type(2) .section-head > .icon { color: var(--accent-secondary); }
         .section:nth-of-type(3) .section-head > .icon { color: var(--accent-3); }
         .section-title { margin:0; font-size:calc(13px * var(--font-scale)); font-weight:700; color:var(--text); letter-spacing:.2px; }
         .section-kicker { display:inline-flex; align-items:center; gap:5px; margin-inline-start:auto; font-size:calc(10.5px * var(--font-scale)); color:var(--text-muted); letter-spacing:.04em; }
@@ -3688,10 +3688,10 @@ HTML_TEMPLATE = """
         .range-select-hint { flex-basis:100%; text-align:end; color:var(--accent-text);
             font-size:calc(10px * var(--font-scale)); line-height:1.3; padding-inline-end:4px; }
         .search-speed-chip { display:inline-flex; align-items:center; gap:2px; flex:0 0 auto;
-            margin-inline-start:4px; padding:1px 5px; border:1px solid var(--accent-line);
-            border-radius:999px; color:var(--accent-text); background:var(--accent-soft);
+            margin-inline-start:4px; padding:1px 5px; border:1px solid var(--accent-secondary);
+            border-radius:999px; color:var(--accent-secondary); background:transparent;
             font-size:calc(8.5px * var(--font-scale)); line-height:1.25; font-weight:700; }
-        .search-speed-chip .icon { width:10px; height:10px; color:var(--accent); }
+        .search-speed-chip .icon { width:10px; height:10px; color:var(--accent-secondary); }
         /* Input + two icon buttons on one line. The magnifier button is gone:
            Enter runs the search, so a third control was only stealing width
            from the field. The two neighbours are 36px — big enough to hit. */
@@ -4147,7 +4147,7 @@ HTML_TEMPLATE = """
 
         .disk-space-container { margin-bottom: 10px; font-size: calc(13px * var(--font-scale)); color: var(--text-muted); display: none;}
         .disk-bar { width: 100%; height: 6px; background: var(--surface-field); border-radius: 3px; overflow: hidden; margin-top: 6px; border: 1px solid var(--border);}
-        .disk-used { height: 100%; background: var(--accent); width: 0%; transition: width 0.3s ease; }
+        .disk-used { height: 100%; background: var(--accent-secondary); width: 0%; transition: width 0.3s ease; }
 
         /* Copy options and the optional parent folders ("groups"). */
         .check-line { display:flex; align-items:center; gap:9px; cursor:pointer; color:var(--text); font-size:calc(13px * var(--font-scale)); margin:12px 0 0; font-weight:500; }
@@ -9123,7 +9123,7 @@ HTML_TEMPLATE = """
                     document.getElementById('diskPercent').innerText = `${data.percent}% مستخدم`;
                     document.getElementById('diskFill').style.width = `${data.percent}%`;
                     if(data.percent > 90) document.getElementById('diskFill').style.background = 'var(--danger)';
-                    else document.getElementById('diskFill').style.background = 'var(--accent)';
+                    else document.getElementById('diskFill').style.background = 'var(--accent-secondary)';
                 }
             })
             .catch(function() {});

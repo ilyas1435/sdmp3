@@ -256,7 +256,7 @@ def build_tokens(defn):
     tokens['--border-subtle'] = defn['border']
     tokens['--text-primary'] = defn['text']
     tokens['--accent-primary'] = defn['accent']
-    tokens['--accent-secondary'] = defn.get('accent_2', defn['accent'])
+    tokens['--accent-secondary'] = defn.get('accent_secondary') or defn.get('accent_2', defn['accent'])
     tokens['--gradient-primary'] = defn.get('gradient_primary') or (
         'linear-gradient(135deg, {} 0%, {} 100%)'.format(
             defn['accent'], defn.get('accent_2', defn['accent'])))
@@ -1073,7 +1073,7 @@ _THEME_DEFS.extend([
         'shadow': '#718294',
     }),
     _theme_variant('github-dark', 'strict-dark', 'داكن صارم',
-                   'أزرق ملكي صارم على كحلي ليلي عميق بلمسات سماوية', {
+                   'أزرق ملكي صارم على كحلي ليلي عميق بلمسات ذهبية هادئة', {
         'dark': True,
         'bg': '#060B19', 'card': '#0F172A', 'card_2': '#1E293B',
         'field': '#060B19', 'border': '#1E293B',
@@ -1100,6 +1100,7 @@ _THEME_DEFS.extend([
         'accent_3_fill': '#2563EB', 'accent_3_fill_hover': '#2563EB',
         'accent_3_text': '#38BDF8', 'accent_3_ink': '#060B19',
         'on_accent_3': '#F8FAFC',
+        'accent_secondary': '#E7C697',
         'gradient_primary': 'linear-gradient(135deg, #2563EB 0%, #0EA5E9 100%)',
         'analogous_kinds': True,
     }),

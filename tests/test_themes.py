@@ -33,7 +33,8 @@ class ThemePaletteTests(unittest.TestCase):
         self.assertEqual(tokens['--bg-surface'], '#0F172A')
         self.assertEqual(tokens['--border-subtle'], '#1E293B')
         self.assertEqual(tokens['--accent-primary'], '#2563EB')
-        self.assertEqual(tokens['--accent-secondary'], '#38BDF8')
+        self.assertEqual(tokens['--accent-secondary'], '#E7C697')
+        self.assertEqual(tokens['--accent-2'], '#38BDF8')
         self.assertEqual(tokens['--text-primary'], '#F8FAFC')
         self.assertEqual(tokens['--text-muted'], '#94A3B8')
         self.assertEqual(tokens['--gradient-primary'],
@@ -41,7 +42,7 @@ class ThemePaletteTests(unittest.TestCase):
 
     def test_strict_dark_uses_only_approved_blue_palette_colors(self):
         allowed = {'#060B19', '#0F172A', '#1E293B', '#2563EB',
-                   '#38BDF8', '#F8FAFC', '#94A3B8', '#0EA5E9'}
+                   '#38BDF8', '#F8FAFC', '#94A3B8', '#0EA5E9', '#E7C697'}
         tokens = sdmp3_themes.theme_tokens('strict-dark')
         for name, value in tokens.items():
             if name == '--gradient-primary':
