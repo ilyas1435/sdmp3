@@ -95,6 +95,34 @@ class PlanTransferTests(unittest.TestCase):
         self.assertEqual(tasks, [(folder, os.path.join(self.dest, 'container'), 'dir')])
         self.assertEqual((total_files, total_bytes), (0, 0))
 
+    def test_fat_unsafe_trailing_dots_and_spaces_are_sanitised_only_on_destination(self):
+        root = os.path.join(self.root, 'جذر ..')
+        folder = os.path.join(root, '02 - الدرس ..')
+        other = os.path.join(root, '02 - الدرس')
+        os.makedirs(folder)
+        os.makedirs(other)
+        track = os.path.join(folder, '01 - ملف ')
+        with open(track, 'wb') as fh:
+            fh.write(b'x')
+        with open(os.path.join(other, '02 - ملف'), 'wb') as fh:
+            fh.write(b'y')
+
+        tasks, _files, _bytes, skipped = project.plan_transfer([root], self.dest)
+
+        self.assertEqual(skipped, [])
+        destinations = [(kind, os.path.relpath(dst, self.dest))
+                        for _src, dst, kind in tasks]
+        self.assertEqual(destinations, [
+            ('dir', 'جذر'),
+            ('dir', os.path.join('جذر', '02 - الدرس')),
+            ('file', os.path.join('جذر', '02 - الدرس', '02 - ملف')),
+            ('dir', os.path.join('جذر', '02 - الدرس (2)')),
+            ('file', os.path.join('جذر', '02 - الدرس (2)', '01 - ملف')),
+        ])
+        self.assertTrue(os.path.isdir(root))
+        self.assertTrue(os.path.isfile(track))
+        self.assertEqual(project.plan_entry_name(root), 'جذر')
+
 
 class CopyWorkerReliabilityTests(unittest.TestCase):
     def setUp(self):
@@ -127,6 +155,21 @@ class CopyWorkerReliabilityTests(unittest.TestCase):
             project.copy_thread_task([self.root], self.dest, verify=verify,
                                      verify_content=verify_content)
         return project.get_state_snapshot()
+
+    def test_worker_copies_a_trailing_dot_folder_to_a_fat_safe_destination(self):
+        folder = os.path.join(self.root, 'الدرس ..')
+        os.makedirs(folder)
+        with open(os.path.join(folder, '01.mp3'), 'wb') as fh:
+            fh.write(b'audio')
+
+        snapshot = self.run_worker(verify=True)
+
+        self.assertEqual(snapshot['status'], 'done', snapshot)
+        self.assertEqual(snapshot['copied'], 1, snapshot)
+        out = self.destination_path(os.path.join('الدرس', '01.mp3'))
+        with open(out, 'rb') as fh:
+            self.assertEqual(fh.read(), b'audio')
+        self.assertFalse(os.path.exists(self.destination_path('الدرس ..')))
 
     def test_cancel_during_a_file_removes_partial_mp3_and_finishes_cancelled(self):
         self.write_source('track.mp3', b'a' * (project.SENDFILE_CHUNK * 3))
@@ -922,6 +965,25 @@ class ZipArchiveTests(unittest.TestCase):
                          '/tmp/dest/etc/passwd')
         with self.assertRaises(project.ZipArchiveError):
             project.zip_member_target('/tmp/dest', 'C:/windows/system32/x')
+
+    def test_zip_members_get_fat_safe_names_and_collisions_are_refused(self):
+        self.assertEqual(
+            project.zip_member_target('/tmp/dest', 'folder ../track.mp3 '),
+            '/tmp/dest/folder/track.mp3')
+        zip_path = self.make_zip('dots.zip', [
+            ('folder ./track.mp3 ', b'one'),
+            ('bad?name.mp3', b'two'),
+        ])
+        target = os.path.join(self.dest, 'dots')
+        count, _total = project.extract_zip_to_dest(zip_path, target)
+        self.assertEqual(count, 2)
+        with open(os.path.join(target, 'folder', 'track.mp3'), 'rb') as fh:
+            self.assertEqual(fh.read(), b'one')
+        self.assertTrue(os.path.isfile(os.path.join(target, 'bad_name.mp3')))
+        conflicting = self.make_zip('clash.zip', [
+            ('folder/file.mp3', b'a'), ('folder./file.mp3', b'b')])
+        with self.assertRaises(project.ZipArchiveError):
+            project.extract_zip_to_dest(conflicting, os.path.join(self.dest, 'clash'))
 
     def test_corrupt_archive_raises_a_readable_error(self):
         path = os.path.join(self.root, 'broken.zip')

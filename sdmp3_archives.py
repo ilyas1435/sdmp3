@@ -20,10 +20,30 @@ class ZipArchiveError(RuntimeError):
     """An archive that cannot be expanded safely (user-facing message)."""
 
 
+_FAT_FORBIDDEN = frozenset('<>:"/\\|?*')
+
+
+def destination_component(name):
+    """Return a FAT32/exFAT-safe path component without touching the source.
+
+    Android's internal storage accepts names ending in a dot or a space, but a
+    real card (or a Windows reader) rejects them with EINVAL. Strip the trailing
+    dots/spaces FAT silently eats and replace characters FAT refuses. Never
+    return an empty name, because an empty segment would collapse the path.
+    """
+    text = ''.join('_' if ch in _FAT_FORBIDDEN or ord(ch) < 32 else ch
+                   for ch in str(name))
+    text = text.rstrip(' .')
+    if not text or text in ('.', '..'):
+        text = '_'
+    return text
+
+
 def _canonical_name(name):
     parts = [part for part in name.replace('\\', '/').split('/') if part not in ('', '.')]
     if not parts or any(part == '..' or ':' in part or '\x00' in part for part in parts):
         raise ZipArchiveError('مسار غير آمن داخل الأرشيف: ' + name)
+    parts = [destination_component(part) for part in parts]
     return '/'.join(parts)
 
 

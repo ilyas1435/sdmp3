@@ -49,7 +49,8 @@ from sdmp3_fonts import (DEFAULT_FONT, DEFAULT_FONT_SIZE, FONT_SIZES,
                          font_face_css, font_ids, font_scale, font_size_ids,
                          font_stack, get_font, catalog as font_catalog)
 from sdmp3_version import validate_version
-from sdmp3_archives import ZipArchiveError, iter_zip_files
+from sdmp3_archives import (ZipArchiveError, iter_zip_files,
+                            destination_component)
 from sdmp3_tools import (list_tools, load_tool_schema, analyze_tool,
                          start_tool_job, get_tool_progress, cancel_tool_job,
                          save_presets, delete_tool_files,
@@ -1438,6 +1439,17 @@ def zip_folder_name(zip_path):
     return core or base
 
 
+def _unique_destination_name(name, used):
+    """Keep two source names that sanitise alike as two files on FAT."""
+    candidate = name
+    index = 2
+    while candidate.casefold() in used:
+        candidate = '{} ({})'.format(name, index)
+        index += 1
+    used.add(candidate.casefold())
+    return candidate
+
+
 def plan_entry_name(path):
     """Name a selected root gets inside the destination folder.
 
@@ -1446,8 +1458,8 @@ def plan_entry_name(path):
     `pack.zip` file name.
     """
     if looks_like_zip(path) and os.path.isfile(path):
-        return zip_folder_name(path)
-    return os.path.basename(os.path.normpath(path))
+        return destination_component(zip_folder_name(path))
+    return destination_component(os.path.basename(os.path.normpath(path)))
 
 
 def zip_member_name(info):
@@ -1497,6 +1509,7 @@ def zip_member_target(dest_dir, rel_name):
     parts = [p for p in rel_name.split('/') if p not in ('', '.')]
     if not parts or any(p == '..' for p in parts) or ':' in parts[0]:
         raise ZipArchiveError('مسار غير آمن داخل الأرشيف: {}'.format(rel_name))
+    parts = [destination_component(p) for p in parts]
     root = os.path.normpath(dest_dir)
     target = os.path.normpath(os.path.join(root, *parts))
     if target != root and not target.startswith(root + os.sep):
@@ -2050,7 +2063,7 @@ def plan_transfer(paths, dest, excludes=None, cancel_check=None, on_progress=Non
     skipped = []
     zip_targets = set()
 
-    def walk(src, dst, entry=None):
+    def walk(src, dst, entry=None, dest_name=None):
         nonlocal total_files, total_bytes
         if src in excludes:
             return
@@ -2058,7 +2071,9 @@ def plan_transfer(paths, dest, excludes=None, cancel_check=None, on_progress=Non
             raise TransferCancelled()
 
         name = entry.name if entry is not None else os.path.basename(src)
-        dst_path = os.path.join(dst, name)
+        dst_path = os.path.join(
+            dst, dest_name if dest_name is not None
+            else destination_component(name))
         try:
             # Do not follow links: a directory link can escape the selected tree
             # or point back to an ancestor, causing unrelated files to be copied
@@ -2096,7 +2111,7 @@ def plan_transfer(paths, dest, excludes=None, cancel_check=None, on_progress=Non
                               else 'ملف مضغوط تالف أو غير قابل للقراءة')
                     skipped.append((src, reason))
                     return
-                folder = os.path.join(dst, zip_folder_name(name))
+                folder = dst_path
                 # Two archives unpacking into one folder would mix two trees.
                 # FAT is case-insensitive, so compare the target casefolded.
                 key = os.path.normpath(folder).casefold()
@@ -2134,14 +2149,33 @@ def plan_transfer(paths, dest, excludes=None, cancel_check=None, on_progress=Non
                 # Report it instead of silently dropping the folder.
                 skipped.append((src, describe_os_error(exc)))
                 return
+            used_names = set()
             for child in children:
-                walk(child.path, dst_path, child)
+                child_name = child.name
+                if (looks_like_zip(child_name)
+                        and child.is_file(follow_symlinks=False)):
+                    # Archives keep their name so the duplicate-archive guard
+                    # below still refuses two archives unpacking into one folder.
+                    child_dest = destination_component(zip_folder_name(child_name))
+                    used_names.add(child_dest.casefold())
+                else:
+                    child_dest = _unique_destination_name(
+                        destination_component(child_name), used_names)
+                walk(child.path, dst_path, child, child_dest)
 
     # The caller owns the root order (see the docstring): the selected-items
     # window lists the folders in the order they will be copied. DFS + natural
     # sort *inside* a root is still decided here.
+    used_roots = set()
     for root in paths:
-        walk(root, dest)
+        if looks_like_zip(root) and os.path.isfile(root):
+            root_dest = destination_component(zip_folder_name(root))
+            used_roots.add(root_dest.casefold())
+        else:
+            root_name = os.path.basename(os.path.normpath(root))
+            root_dest = _unique_destination_name(
+                destination_component(root_name), used_roots)
+        walk(root, dest, None, root_dest)
     return tasks, total_files, total_bytes, skipped
 
 
