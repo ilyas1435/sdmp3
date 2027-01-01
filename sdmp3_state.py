@@ -23,6 +23,7 @@ STATE_DIR = os.path.join(os.path.expanduser('~'), '.local', 'state', 'sdmp3')
 SETTINGS_FILE = 'settings.json'
 SEARCH_HISTORY_FILE = 'search_history.json'
 INDEX_SETTINGS_FILE = 'index_settings.json'
+TTS_CREDENTIALS_FILE = 'tts_credentials.json'
 SAVED_OPERATIONS_FILE = 'saved_operations.json'
 
 SETTINGS_VERSION = 3
@@ -53,6 +54,8 @@ DEFAULT_INDEX_SETTINGS = {
     'joc_mp3_index': False,
     'mp3_to_dest': True,
     'tts_voice': 'ar-AE-HamdanNeural',
+    'tts_engine': 'edge',
+    'speechify_voice': 'jad',
     'tts_rate': '+0%',
     'mask_mode': 'noise',
     'background_audio': False,
@@ -221,6 +224,17 @@ def save_search_history(history):
         'updated': int(time.time()),
     }
     return save_json(state_file(SEARCH_HISTORY_FILE), payload)
+
+
+def load_tts_credentials():
+    """Return saved TTS provider secrets (never exposed through the API)."""
+    raw = load_json(state_file(TTS_CREDENTIALS_FILE), {})
+    return raw if isinstance(raw, dict) else {}
+
+
+def save_tts_credentials(credentials):
+    """Atomically write provider credentials to a 0600 state file."""
+    return save_json(state_file(TTS_CREDENTIALS_FILE), dict(credentials or {}), mode=0o600)
 
 
 def load_index_settings():
@@ -537,6 +551,10 @@ if __name__ == '__main__':  # pragma: no cover - manual report
         custom['joc_filename'] = 'stale.txt'
         save_index_settings(custom)
         assert 'joc_filename' not in load_index_settings()
+        assert load_index_settings()['tts_engine'] == 'edge'
+        assert load_index_settings()['speechify_voice'] == 'jad'
+        assert save_tts_credentials({'speechify_api_key': 'secret'}) is True
+        assert load_tts_credentials()['speechify_api_key'] == 'secret'
     finally:
         STATE_DIR = real_dir
     print('sdmp3_state: all checks passed')

@@ -1,5 +1,7 @@
 """Exercise the real ffmpeg mix, not just the generated command."""
 import io
+import json
+import os
 import math
 from pathlib import Path
 import shutil
@@ -166,7 +168,8 @@ class AudioBackgroundTests(unittest.TestCase):
         self.assertTrue(response.get_json().get('success'), response.get_json())
         args = worker.call_args.kwargs['args']
         self.assertEqual(args[5], 'file')
-        self.assertEqual(args[-2:], (True, 0.03))
+        self.assertEqual(args[7:9], (True, 0.03))
+        self.assertEqual(args[-2:], ('edge', 'jad'))
 
     def test_worker_combines_both_features_and_cleans_chunks(self):
         shutil.copyfile(self.background, self.cache / 'background_audio.bin')
@@ -240,6 +243,43 @@ class AudioBackgroundTests(unittest.TestCase):
         self.assertEqual(state['spoof_total'], 0)
         self.assertEqual(state['tts_saved_path'], '')
 
+    def test_speechify_worker_uses_selected_voice_and_merges_chunks(self):
+        seen = []
+        def synth(text, voice, out_path, api_key):
+            seen.append((text, voice, api_key))
+            shutil.copyfile(self.voice, out_path)
+        project.reset_state(status='copying', action='tts')
+        with mock.patch.object(project, 'get_speechify_api_key', return_value='sk-test'), \
+                mock.patch.object(project, 'WAKELOCK_ENABLED', False), \
+                mock.patch.object(project, 'synthesize_speechify_chunk_with_retry',
+                                  side_effect=synth):
+            project.tts_thread_task('فهرس عربي', 'jad', '+0%', 'speechify.mp3',
+                                    3000, False, None, False, 0.02,
+                                    'speechify', 'jad')
+        state = project.get_state_snapshot()
+        self.assertEqual(state['status'], 'done', state)
+        self.assertEqual(state['tts_name'], 'speechify.mp3')
+        self.assertTrue((self.cache / 'speechify.mp3').is_file())
+        self.assertTrue(seen)
+        self.assertEqual(seen[0][1:], ('jad', 'sk-test'))
+        self.assertEqual(list(self.cache.glob('chunk_*.mp3')), [])
+
+    def test_speechify_route_requires_key_and_passes_engine_to_worker(self):
+        with mock.patch.object(project, 'get_speechify_api_key', return_value=''):
+            missing = self.client.post('/api/tts_index', json={
+                'index': 'فهرس', 'engine': 'speechify', 'voice': 'taym'})
+        self.assertEqual(missing.status_code, 400)
+        self.assertIn('مفتاح Speechify', missing.get_json()['error'])
+        with mock.patch.object(project, 'get_speechify_api_key', return_value='sk'), \
+                mock.patch.object(project.threading, 'Thread') as worker:
+            response = self.client.post('/api/tts_index', json={
+                'index': 'فهرس', 'engine': 'speechify',
+                'speechify_voice': 'taym', 'voice': 'ignored'})
+        self.assertEqual(response.status_code, 200, response.get_json())
+        args = worker.call_args.kwargs['args']
+        self.assertEqual(args[1], 'taym')
+        self.assertEqual(args[-2:], ('speechify', 'taym'))
+
     def test_background_settings_are_saved_and_invalid_gain_is_reported(self):
         with mock.patch.object(sdmp3_state, 'STATE_DIR', str(self.root)):
             response = self.client.post('/api/index_settings', json={
@@ -250,3 +290,146 @@ class AudioBackgroundTests(unittest.TestCase):
             self.assertIs(loaded['background_audio'], True)
             bad = self.client.post('/api/index_settings', json={'background_volume': 'nan'})
             self.assertEqual(bad.status_code, 400)
+
+
+class SpeechifySettingsTests(unittest.TestCase):
+    """Key storage, engine metadata and Speechify request shape (no network)."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix="sdmp3-speechify-")
+        self.state_dir = self.temp.name
+        self.state_patch = mock.patch.object(sdmp3_state, 'STATE_DIR', self.state_dir)
+        self.state_patch.start()
+        self.saved_settings = dict(project.APP_INDEX_SETTINGS)
+        project.APP_INDEX_SETTINGS = dict(sdmp3_state.DEFAULT_INDEX_SETTINGS)
+        self.env_patch = mock.patch.dict(os.environ, {}, clear=False)
+        self.env_patch.start()
+        os.environ.pop('SPEECHIFY_API_KEY', None)
+        self.client = project.app.test_client()
+
+    def tearDown(self):
+        project.APP_INDEX_SETTINGS = self.saved_settings
+        self.env_patch.stop()
+        self.state_patch.stop()
+        self.temp.cleanup()
+
+    def test_defaults_and_metadata_expose_jad_first_with_edge_default(self):
+        self.assertEqual(sdmp3_state.DEFAULT_INDEX_SETTINGS['tts_engine'], 'edge')
+        self.assertEqual(sdmp3_state.DEFAULT_INDEX_SETTINGS['speechify_voice'], 'jad')
+        data = self.client.get('/api/tts/voices').get_json()
+        self.assertEqual(data['default_engine'], 'edge')
+        self.assertEqual(data['engines']['edge']['default_voice'], 'ar-AE-HamdanNeural')
+        sp = data['engines']['speechify']
+        self.assertEqual(sp['default_voice'], 'jad')
+        self.assertEqual(list(sp['voices'].keys()), ['jad', 'taym'])
+        self.assertEqual(sp['model'], 'simba-3.5')
+        self.assertEqual(sp['language'], 'ar')
+        self.assertFalse(sp['key_set'])
+
+    def test_settings_accept_engine_and_speechify_voice_and_drop_bad_values(self):
+        response = self.client.post('/api/index_settings', json={
+            'tts_engine': 'speechify', 'speechify_voice': 'taym'})
+        self.assertEqual(response.status_code, 200)
+        saved = sdmp3_state.load_index_settings()
+        self.assertEqual(saved['tts_engine'], 'speechify')
+        self.assertEqual(saved['speechify_voice'], 'taym')
+        self.client.post('/api/index_settings', json={
+            'tts_engine': 'bad-engine', 'speechify_voice': 'aseel'})
+        loaded = sdmp3_state.load_index_settings()
+        self.assertEqual(loaded['tts_engine'], 'speechify')
+        self.assertEqual(loaded['speechify_voice'], 'taym')
+
+    def test_key_is_saved_0600_masked_and_never_returned(self):
+        secret = 'sk_test_secret_value_123'
+        response = self.client.post('/api/tts/speechify/key', json={'api_key': secret})
+        self.assertEqual(response.status_code, 200)
+        data = response.get_json()
+        self.assertTrue(data['ok'])
+        self.assertTrue(data['key_set'])
+        self.assertEqual(data['key_source'], 'saved')
+        self.assertNotIn(secret, response.get_data(as_text=True))
+        voices = self.client.get('/api/tts/voices')
+        self.assertNotIn(secret, voices.get_data(as_text=True))
+        self.assertTrue(voices.get_json()['engines']['speechify']['key_set'])
+        path = os.path.join(self.state_dir, sdmp3_state.TTS_CREDENTIALS_FILE)
+        self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
+        with open(path, encoding='utf-8') as fh:
+            self.assertIn(secret, fh.read())
+        gone = self.client.delete('/api/tts/speechify/key').get_json()
+        self.assertFalse(gone['key_set'])
+        self.assertFalse(project.get_speechify_api_key())
+
+    def test_environment_key_takes_priority(self):
+        self.client.post('/api/tts/speechify/key', json={'api_key': 'sk_saved'})
+        with mock.patch.dict(os.environ, {'SPEECHIFY_API_KEY': 'sk_env'}):
+            self.assertEqual(project.get_speechify_api_key(), 'sk_env')
+            status = project.speechify_key_status()
+            self.assertEqual(status, {'key_set': True, 'key_source': 'env'})
+
+    def test_speechify_stream_request_body_and_headers(self):
+        out = os.path.join(self.state_dir, 'chunk.mp3')
+        captured = {}
+        class Response:
+            headers = {'Content-Type': 'audio/mpeg'}
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+            def read(self):
+                captured['url'] = captured['req'].full_url
+                captured['method'] = captured['req'].get_method()
+                captured['auth'] = captured['req'].get_header('Authorization')
+                captured['accept'] = captured['req'].get_header('Accept')
+                captured['body'] = json.loads(captured['req'].data.decode('utf-8'))
+                return b'ID3-audio-bytes'
+        def fake_urlopen(req, timeout=None):
+            captured['req'] = req
+            captured['timeout'] = timeout
+            return Response()
+        with mock.patch.object(project.urllib.request, 'urlopen', side_effect=fake_urlopen):
+            project.synthesize_speechify_chunk('نص عربي', 'jad', out, api_key='sk_live',
+                                               timeout=30)
+        self.assertEqual(captured['url'], 'https://api.speechify.ai/v1/audio/stream')
+        self.assertEqual(captured['method'], 'POST')
+        self.assertEqual(captured['auth'], 'Bearer sk_live')
+        self.assertEqual(captured['accept'], 'audio/mpeg')
+        self.assertEqual(captured['body'], {
+            'input': 'نص عربي', 'voice_id': 'jad', 'model': 'simba-3.5', 'language': 'ar'})
+        self.assertNotIn('rate', captured['body'])
+        self.assertNotIn('voice_settings', captured['body'])
+        with open(out, 'rb') as fh:
+            self.assertEqual(fh.read(), b'ID3-audio-bytes')
+
+    def test_http_errors_are_readable_and_never_include_the_key(self):
+        body = io.BytesIO(b'{"error":{"code":"invalid_api_key","message":"bad key"}}')
+        exc = project.urllib.error.HTTPError(
+            'https://api.speechify.ai/v1/audio/stream', 401, 'Unauthorized', {}, body)
+        err = project._speechify_error_from_http(exc)
+        self.assertEqual(err.status, 401)
+        self.assertIn('مفتاح Speechify غير صالح', str(err))
+        self.assertNotIn('sk_secret', str(err))
+        exc429 = project.urllib.error.HTTPError(
+            'https://api.speechify.ai/v1/audio/stream', 429, 'Too Many Requests',
+            {'Retry-After': '3'}, io.BytesIO(b'{}'))
+        err429 = project._speechify_error_from_http(exc429)
+        self.assertEqual(err429.status, 429)
+        self.assertEqual(err429.retry_after, 3.0)
+        self.assertIn('حد طلبات Speechify', str(err429))
+
+    def test_connection_test_route_uses_arabic_male_voices_endpoint(self):
+        seen = {}
+        class Response:
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+            def read(self): return b'{"voices":[]}'
+        def fake_urlopen(req, timeout=None):
+            seen['url'] = req.full_url
+            seen['auth'] = req.get_header('Authorization')
+            return Response()
+        with mock.patch.object(project.urllib.request, 'urlopen', side_effect=fake_urlopen):
+            response = self.client.post('/api/tts/speechify/test', json={'api_key': 'sk_test'})
+        self.assertEqual(response.status_code, 200, response.get_json())
+        self.assertTrue(response.get_json()['ok'])
+        self.assertIn('/v1/voices?', seen['url'])
+        self.assertIn('locale=ar', seen['url'])
+        self.assertIn('model=simba-3.5', seen['url'])
+        self.assertIn('gender=male', seen['url'])
+        self.assertEqual(seen['auth'], 'Bearer sk_test')

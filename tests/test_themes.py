@@ -236,7 +236,8 @@ class ThemePaletteTests(unittest.TestCase):
         page = project.app.test_client().get('/').get_data(as_text=True)
         for control_id in ('themeSelect', 'fontSelect', 'sizeSeg', 'jocStart',
                            'jocLimit', 'jocMode', 'jocTemplate', 'jocMp3Index',
-                           'ttsVoice', 'ttsRate'):
+                           'ttsVoice', 'ttsRate', 'ttsEngine',
+                           'speechifyVoice', 'speechifyApiKey'):
             with self.subTest(control=control_id):
                 self.assertIn('id="{}"'.format(control_id), page)
         self.assertIn('href="#ico-palette"', page)

@@ -20,6 +20,9 @@ import stat
 import uuid
 import zipfile
 import zlib
+import urllib.error
+import urllib.parse
+import urllib.request
 from concurrent.futures import ThreadPoolExecutor, wait as futures_wait
 from collections import deque
 from contextlib import closing
@@ -35,6 +38,7 @@ from sdmp3_themes import (THEMES, DEFAULT_THEME, THEME_ALIASES, theme_ids, get_t
 from sdmp3_state import (state_file, load_settings, save_settings,
                          load_search_history, save_search_history,
                          load_index_settings, save_index_settings,
+                         load_tts_credentials, save_tts_credentials,
                          load_saved_operations, save_saved_operations,
                          SAVED_OPERATIONS_LIMIT, SAVED_OPERATION_PATH_LIMIT,
                          SAVED_OPERATION_GROUP_LIMIT,
@@ -3296,6 +3300,22 @@ TTS_VOICES = {
     "en-US-AndrewMultilingualNeural": "متعدد اللغات – أندرو (رجل)",
 }
 TTS_DEFAULT_VOICE = "ar-AE-HamdanNeural"
+
+# TTS providers. Edge stays the global default; Speechify is opt-in from
+# الإعدادات › الفهرس. Every provider is just a synth function + metadata, so a
+# future engine can be added without changing the chunk/merge pipeline.
+TTS_ENGINES = ('edge', 'speechify')
+TTS_ENGINE_LABELS = {'edge': 'Edge TTS', 'speechify': 'Speechify'}
+SPEECHIFY_API_BASE = 'https://api.speechify.ai'
+SPEECHIFY_MODEL = 'simba-3.5'
+SPEECHIFY_LANGUAGE = 'ar'
+SPEECHIFY_DEFAULT_VOICE = 'jad'
+SPEECHIFY_VOICES = {
+    'jad': 'عربي – جاد (رجل)',
+    'taym': 'عربي – تيم (رجل)',
+}
+SPEECHIFY_CREDENTIAL_KEY = 'speechify_api_key'
+SPEECHIFY_RETRY_LIMIT = 3
 # The rate presets the UI offers; also the whitelist used when saving settings.
 TTS_RATES = ('+0%', '-10%', '-20%', '+10%', '+20%')
 # Edge TTS is network-bound. Chunks are independent and are written to numbered
@@ -3412,6 +3432,221 @@ def synthesize_chunk_with_retry(text, voice, rate, out_path, attempts=None):
         except Exception as e:
             last = e
     raise last if last is not None else RuntimeError('فشل توليد الجزء')
+
+class SpeechifyError(RuntimeError):
+    """Readable Speechify failure; never includes the API key."""
+    def __init__(self, message, status=None, retry_after=None):
+        super().__init__(message)
+        self.status = status
+        self.retry_after = retry_after
+
+
+def get_speechify_api_key():
+    """Environment wins; otherwise use the 0600 state file."""
+    env_key = (os.environ.get('SPEECHIFY_API_KEY') or '').strip()
+    if env_key:
+        return env_key
+    saved = load_tts_credentials().get(SPEECHIFY_CREDENTIAL_KEY)
+    return saved.strip() if isinstance(saved, str) else ''
+
+
+def speechify_key_status():
+    env_key = (os.environ.get('SPEECHIFY_API_KEY') or '').strip()
+    if env_key:
+        return {'key_set': True, 'key_source': 'env'}
+    saved = load_tts_credentials().get(SPEECHIFY_CREDENTIAL_KEY)
+    if isinstance(saved, str) and saved.strip():
+        return {'key_set': True, 'key_source': 'saved'}
+    return {'key_set': False, 'key_source': ''}
+
+
+def save_speechify_api_key(key):
+    creds = load_tts_credentials()
+    creds[SPEECHIFY_CREDENTIAL_KEY] = key
+    return save_tts_credentials(creds)
+
+
+def clear_speechify_api_key():
+    creds = load_tts_credentials()
+    creds.pop(SPEECHIFY_CREDENTIAL_KEY, None)
+    return save_tts_credentials(creds)
+
+
+def tts_engine_catalog():
+    status = speechify_key_status()
+    return {
+        'edge': {
+            'label': TTS_ENGINE_LABELS['edge'],
+            'available': bool(EDGE_TTS_AVAILABLE),
+            'voices': TTS_VOICES,
+            'default_voice': TTS_DEFAULT_VOICE,
+            'supports_rate': True,
+        },
+        'speechify': {
+            'label': TTS_ENGINE_LABELS['speechify'],
+            'available': bool(status['key_set']),
+            'key_required': True,
+            'key_set': bool(status['key_set']),
+            'key_source': status['key_source'],
+            'voices': SPEECHIFY_VOICES,
+            'default_voice': SPEECHIFY_DEFAULT_VOICE,
+            'model': SPEECHIFY_MODEL,
+            'language': SPEECHIFY_LANGUAGE,
+            'supports_rate': False,
+        },
+    }
+
+
+def _speechify_error_from_http(exc):
+    status = getattr(exc, 'code', None)
+    try:
+        raw = exc.read().decode('utf-8', 'replace')[:4000]
+    except Exception:
+        raw = ''
+    finally:
+        try:
+            exc.close()
+        except Exception:
+            pass
+    detail = ''
+    try:
+        payload = json.loads(raw) if raw else {}
+        err = payload.get('error') if isinstance(payload, dict) else None
+        if isinstance(err, dict):
+            detail = str(err.get('message') or err.get('code') or '')
+        elif isinstance(err, str):
+            detail = err
+    except ValueError:
+        detail = ''
+    if status == 401:
+        message = 'مفتاح Speechify غير صالح. حدّثه من الإعدادات › الفهرس.'
+    elif status == 402:
+        message = 'رصيد Speechify غير كافٍ لإتمام التحويل.'
+    elif status == 429:
+        message = 'تم تجاوز حد طلبات Speechify؛ أعد المحاولة بعد قليل.'
+    else:
+        suffix = ': ' + detail if detail else ''
+        message = 'فشل طلب Speechify ({}){}'.format(status, suffix)
+    retry_after = None
+    try:
+        header = exc.headers.get('Retry-After') if getattr(exc, 'headers', None) else None
+        if header is not None:
+            retry_after = max(0.0, float(header))
+    except (TypeError, ValueError):
+        retry_after = None
+    return SpeechifyError(message, status=status, retry_after=retry_after)
+
+
+def _sleep_cancellable(seconds):
+    end = time.time() + max(0.0, seconds)
+    while True:
+        if is_cancelled():
+            raise TransferCancelled()
+        left = end - time.time()
+        if left <= 0:
+            return
+        time.sleep(min(1.0, left))
+
+
+def synthesize_speechify_chunk(text, voice, out_path, api_key=None, timeout=None):
+    """Synthesize one MP3 chunk via Speechify's raw streaming endpoint."""
+    key = api_key or get_speechify_api_key()
+    if not key:
+        raise SpeechifyError('مفتاح Speechify غير محفوظ. أضفه من الإعدادات › الفهرس.')
+    voice_id = voice if voice in SPEECHIFY_VOICES else SPEECHIFY_DEFAULT_VOICE
+    payload = json.dumps({
+        'input': text or ' ',
+        'voice_id': voice_id,
+        'model': SPEECHIFY_MODEL,
+        'language': SPEECHIFY_LANGUAGE,
+    }, ensure_ascii=False).encode('utf-8')
+    req = urllib.request.Request(
+        SPEECHIFY_API_BASE + '/v1/audio/stream', data=payload, method='POST',
+        headers={
+            'Authorization': 'Bearer ' + key,
+            'Content-Type': 'application/json',
+            'Accept': 'audio/mpeg',
+        })
+    try:
+        with urllib.request.urlopen(req, timeout=timeout or chunk_timeout(text)) as resp:
+            content_type = ''
+            try:
+                content_type = resp.headers.get('Content-Type', '')
+            except Exception:
+                pass
+            audio = resp.read()
+    except urllib.error.HTTPError as exc:
+        raise _speechify_error_from_http(exc)
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        reason = getattr(exc, 'reason', exc)
+        raise SpeechifyError('تعذر الاتصال بـ Speechify: {}'.format(reason))
+    if 'json' in content_type.lower():
+        # Some failures arrive as a JSON body with a 200 status.
+        detail = ''
+        try:
+            data = json.loads(audio.decode('utf-8', 'replace'))
+            err = data.get('error') if isinstance(data, dict) else None
+            if isinstance(err, dict):
+                detail = str(err.get('message') or err.get('code') or '')
+        except Exception:
+            pass
+        raise SpeechifyError('فشل Speechify: {}'.format(detail or 'لم يُرجع ملف صوتي'))
+    if not audio:
+        raise SpeechifyError('لم يُرجع Speechify أي صوت لهذا الجزء.')
+    try:
+        with open(out_path, 'wb') as fh:
+            fh.write(audio)
+    except OSError:
+        try:
+            if os.path.exists(out_path):
+                os.remove(out_path)
+        except OSError:
+            pass
+        raise
+
+
+def synthesize_speechify_chunk_with_retry(text, voice, out_path, api_key=None, attempts=None):
+    attempts = max(1, int(attempts or SPEECHIFY_RETRY_LIMIT))
+    last = None
+    for attempt in range(attempts):
+        try:
+            synthesize_speechify_chunk(text, voice, out_path, api_key=api_key,
+                                       timeout=chunk_timeout(text))
+            return
+        except TransferCancelled:
+            raise
+        except SpeechifyError as exc:
+            last = exc
+            if exc.status in (400, 401, 402, 403, 404):
+                break
+            if attempt + 1 < attempts:
+                delay = exc.retry_after if exc.retry_after is not None else min(2 ** attempt, 4)
+                _sleep_cancellable(min(max(float(delay), 0.5), 30.0))
+        except Exception as exc:
+            last = exc
+    raise last if last is not None else RuntimeError('فشل توليد الجزء')
+
+
+def check_speechify_connection(api_key=None):
+    key = api_key or get_speechify_api_key()
+    if not key:
+        raise SpeechifyError('مفتاح Speechify غير محفوظ. أضفه من الإعدادات › الفهرس.')
+    url = (SPEECHIFY_API_BASE + '/v1/voices?locale=ar&model='
+           + urllib.parse.quote(SPEECHIFY_MODEL) + '&gender=male&limit=20')
+    req = urllib.request.Request(url, method='GET', headers={
+        'Authorization': 'Bearer ' + key,
+        'Accept': 'application/json',
+    })
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            resp.read()
+    except urllib.error.HTTPError as exc:
+        raise _speechify_error_from_http(exc)
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        reason = getattr(exc, 'reason', exc)
+        raise SpeechifyError('تعذر الاتصال بـ Speechify: {}'.format(reason))
+    return True
+
 
 def _run_ffmpeg(cmd, cancel_check=None, max_seconds=1800):
     """Run ffmpeg while keeping the progress heartbeat alive.
@@ -5409,7 +5644,14 @@ HTML_TEMPLATE = """
                                 <input type="checkbox" id="jocMp3ToDest" class="checkbox">
                                 <span class="settings-option-copy"><svg class="icon settings-option-icon" aria-hidden="true"><use href="#ico-sd"></use></svg><span>حفظ MP3 في الوجهة<small class="settings-note">بدل تنزيله على الجهاز.</small></span></span>
                             </label>
-                            <div class="index-fields-grid">
+                            <div>
+                                <label class="index-field-label" for="ttsEngine"><svg class="icon" aria-hidden="true"><use href="#ico-voice"></use></svg>محرك الصوت</label>
+                                <select id="ttsEngine" onchange="onTtsEngineChange()">
+                                    <option value="edge">Edge TTS (افتراضي)</option>
+                                    <option value="speechify">Speechify</option>
+                                </select>
+                            </div>
+                            <div class="index-fields-grid" id="ttsEdgeVoiceFields">
                                 <div>
                                     <label class="index-field-label" for="ttsVoice"><svg class="icon" aria-hidden="true"><use href="#ico-voice"></use></svg>الصوت</label>
                                     <select id="ttsVoice"></select>
@@ -5424,6 +5666,25 @@ HTML_TEMPLATE = """
                                         <option value="+20%">أسرع بكثير (+20%)</option>
                                     </select>
                                 </div>
+                            </div>
+                            <div id="speechifyOptions" style="display:none; gap:8px; flex-direction:column;">
+                                <div class="index-fields-grid">
+                                    <div>
+                                        <label class="index-field-label" for="speechifyVoice"><svg class="icon" aria-hidden="true"><use href="#ico-voice"></use></svg>صوت Speechify</label>
+                                        <select id="speechifyVoice" onchange="renderJocSummary()"></select>
+                                    </div>
+                                    <div>
+                                        <label class="index-field-label" for="speechifyApiKey"><svg class="icon" aria-hidden="true"><use href="#ico-lock"></use></svg>مفتاح API</label>
+                                        <input type="password" id="speechifyApiKey" class="ltr-input" placeholder="أدخل مفتاح Speechify" autocomplete="off" spellcheck="false">
+                                    </div>
+                                </div>
+                                <div style="display:flex; flex-wrap:wrap; gap:6px; align-items:center;">
+                                    <button type="button" class="btn btn-outline btn-sm" onclick="saveSpeechifyKey()">حفظ المفتاح</button>
+                                    <button type="button" class="btn btn-outline btn-sm" onclick="testSpeechifyConnection()">فحص الاتصال</button>
+                                    <button type="button" class="btn btn-outline btn-sm" onclick="clearSpeechifyKey()">حذف المفتاح</button>
+                                    <small id="speechifyKeyState" class="settings-note" style="flex:1; min-width:140px;">المفتاح غير محفوظ</small>
+                                </div>
+                                <small class="settings-note">النموذج <span class="num">simba-3.5</span> · اللغة <span class="num">ar</span> · السرعة غير مدعومة لهذا المحرك.</small>
                             </div>
 
                             <div>
@@ -10239,9 +10500,15 @@ HTML_TEMPLATE = """
             if (voice && voice.options.length && savedIndexSettings.tts_voice) {
                 voice.value = savedIndexSettings.tts_voice;
             }
+            let spVoice = document.getElementById('speechifyVoice');
+            if (spVoice && spVoice.options.length && savedIndexSettings.speechify_voice) {
+                spVoice.value = savedIndexSettings.speechify_voice;
+            }
         }
         customUploaded = null;
         backgroundUploaded = null;
+        let spKeyInput = document.getElementById('speechifyApiKey');
+        if (spKeyInput) spKeyInput.value = '';
         document.getElementById('backgroundAudioName').textContent = 'لم يتم اختيار ملف بعد';
         document.getElementById('jocBackgroundFile').value = '';
         let name = document.getElementById('customAudioName');
@@ -12088,13 +12355,54 @@ HTML_TEMPLATE = """
     let customUploaded = null;  // original filename of uploaded custom mask
     let backgroundUploaded = null;
     let backgroundUploadPending = false;
-    // False once /api/tts/voices says edge-tts is not installed: the MP3 switch
-    // is then disabled, so nothing silently fails at creation time.
+    // Engine metadata from /api/tts/voices (edge + speechify today).
     let ttsAvailable = true;
+    let ttsEdgeAvailable = true;
+    let ttsEngineInfo = {};
+    let speechifyKeySet = false;
 
     function toggleMp3Index() {
         let on = document.getElementById('jocMp3Index').checked;
         document.getElementById('ttsOptions').style.display = on ? 'flex' : 'none';
+        if (on) onTtsEngineChange();
+    }
+
+    function updateTtsNotice() {
+        let notice = document.getElementById('ttsNotice');
+        if (!notice) return;
+        let engine = (document.getElementById('ttsEngine') || {}).value || 'edge';
+        if (engine === 'edge' && !ttsEdgeAvailable) {
+            notice.innerHTML = '<small style="color:var(--danger-ink); display:block; margin-bottom:8px;">حزمة edge-tts غير مثبتة (يرجى تشغيل: pip install edge-tts)</small>';
+        } else {
+            notice.innerHTML = '';
+        }
+    }
+
+    function updateSpeechifyKeyState() {
+        let el = document.getElementById('speechifyKeyState');
+        if (!el) return;
+        let info = ttsEngineInfo.speechify || {};
+        if (info.key_source === 'env') {
+            el.textContent = 'المفتاح مُعرّف عبر متغير البيئة SPEECHIFY_API_KEY.';
+            el.style.color = 'var(--success)';
+        } else if (info.key_set) {
+            el.textContent = 'المفتاح محفوظ على الجهاز.';
+            el.style.color = 'var(--success)';
+        } else {
+            el.textContent = 'المفتاح غير محفوظ.';
+            el.style.color = 'var(--text-muted)';
+        }
+    }
+
+    function onTtsEngineChange() {
+        let engine = (document.getElementById('ttsEngine') || {}).value || 'edge';
+        let edgeFields = document.getElementById('ttsEdgeVoiceFields');
+        let speechifyBox = document.getElementById('speechifyOptions');
+        if (edgeFields) edgeFields.style.display = engine === 'edge' ? '' : 'none';
+        if (speechifyBox) speechifyBox.style.display = engine === 'speechify' ? 'flex' : 'none';
+        updateTtsNotice();
+        updateSpeechifyKeyState();
+        renderJocSummary();
     }
 
     function toggleBackgroundAudio() {
@@ -12290,36 +12598,124 @@ HTML_TEMPLATE = """
         syncModalFront();
     })();
 
+    function fillVoiceSelect(sel, voices, defaultVoice, selectedVoice) {
+        if (!sel) return;
+        sel.innerHTML = '';
+        let map = voices || {};
+        Object.keys(map).forEach(function(v) {
+            let o = document.createElement('option');
+            o.value = v;
+            o.textContent = map[v] + ' — ' + v;
+            o.selected = (v === defaultVoice);
+            sel.appendChild(o);
+        });
+        if (selectedVoice && Object.prototype.hasOwnProperty.call(map, selectedVoice)) {
+            sel.value = selectedVoice;
+        } else if (defaultVoice && Object.prototype.hasOwnProperty.call(map, defaultVoice)) {
+            sel.value = defaultVoice;
+        } else if (sel.options.length) {
+            sel.selectedIndex = 0;
+        }
+    }
+
     function loadTtsVoices() {
         fetch('/api/tts/voices').then(r=>r.json()).then(data=>{
-            let sel = document.getElementById('ttsVoice');
-            sel.innerHTML = '';
-            let defaultVoice = data.default || 'ar-AE-HamdanNeural';
-            Object.keys(data.voices || {}).forEach(v => {
-                let o = document.createElement('option');
-                o.value = v;
-                o.textContent = data.voices[v] + ' — ' + v;
-                o.selected = (v === defaultVoice);
-                sel.appendChild(o);
-            });
-            // Restore the user's saved voice if present.
-            if (savedIndexSettings && savedIndexSettings.tts_voice) {
-                sel.value = savedIndexSettings.tts_voice;
+            ttsEngineInfo = data.engines || {};
+            ttsEdgeAvailable = !!data.available;
+            let saved = savedIndexSettings || {};
+            fillVoiceSelect(document.getElementById('ttsVoice'), data.voices,
+                            data.default || 'ar-AE-HamdanNeural', saved.tts_voice);
+            let spInfo = ttsEngineInfo.speechify || {};
+            fillVoiceSelect(document.getElementById('speechifyVoice'), spInfo.voices || {},
+                            spInfo.default_voice || 'jad', saved.speechify_voice);
+            speechifyKeySet = !!spInfo.key_set;
+            ttsAvailable = ttsEdgeAvailable || speechifyKeySet;
+            let engineSel = document.getElementById('ttsEngine');
+            if (engineSel) engineSel.value = saved.tts_engine || 'edge';
+            let spVoiceSel = document.getElementById('speechifyVoice');
+            if (spVoiceSel && saved.speechify_voice && spInfo.voices &&
+                Object.prototype.hasOwnProperty.call(spInfo.voices, saved.speechify_voice)) {
+                spVoiceSel.value = saved.speechify_voice;
             }
-            if(!data.available) {
-                // Do NOT replace #ttsOptions' content: its controls are part of
-                // the saved form, and destroying them made «إنشاء» throw when
-                // edge-tts was missing. Disable the switch instead and say why.
-                ttsAvailable = false;
-                sel.disabled = true;
-                let notice = document.getElementById('ttsNotice');
-                if (notice) notice.innerHTML = '<small style="color:var(--danger-ink); display:block; margin-bottom:8px;">حزمة edge-tts غير مثبتة (يرجى تشغيل: pip install edge-tts)</small>';
-                let cb = document.getElementById('jocMp3Index');
-                if (cb) { cb.checked = false; cb.disabled = true; }
-                toggleMp3Index();
-            }
-            renderJocSummary();
+            updateSpeechifyKeyState();
+            onTtsEngineChange();
         }).catch(()=>{});
+    }
+
+    function applySpeechifyKeyResponse(res, okMessage) {
+        let el = document.getElementById('speechifyKeyState');
+        if (!res.ok) {
+            if (el) { el.textContent = res.error || 'تعذر تنفيذ الطلب.'; el.style.color = 'var(--danger-ink)'; }
+            return false;
+        }
+        speechifyKeySet = !!res.key_set;
+        if (!ttsEngineInfo.speechify) ttsEngineInfo.speechify = {};
+        ttsEngineInfo.speechify.key_set = speechifyKeySet;
+        ttsEngineInfo.speechify.key_source = res.key_source || '';
+        ttsEngineInfo.speechify.available = speechifyKeySet;
+        ttsAvailable = ttsEdgeAvailable || speechifyKeySet;
+        updateSpeechifyKeyState();
+        if (okMessage && el) { el.textContent = okMessage; el.style.color = 'var(--success)'; }
+        renderJocSummary();
+        return true;
+    }
+
+    async function saveSpeechifyKey() {
+        let input = document.getElementById('speechifyApiKey');
+        let key = input ? (input.value || '').trim() : '';
+        if (!key) {
+            let el = document.getElementById('speechifyKeyState');
+            if (el) { el.textContent = 'أدخل المفتاح أولاً.'; el.style.color = 'var(--danger-ink)'; }
+            return false;
+        }
+        try {
+            let r = await fetch('/api/tts/speechify/key', {
+                method: 'POST', headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({api_key: key})
+            });
+            let res = await r.json();
+            if (applySpeechifyKeyResponse(res, 'تم حفظ المفتاح.')) {
+                input.value = '';
+                return true;
+            }
+            return false;
+        } catch (e) {
+            let el = document.getElementById('speechifyKeyState');
+            if (el) { el.textContent = 'تعذر الاتصال بالخادم.'; el.style.color = 'var(--danger-ink)'; }
+            return false;
+        }
+    }
+
+    async function clearSpeechifyKey() {
+        if (!confirm('حذف مفتاح Speechify المحفوظ من الجهاز؟')) return;
+        try {
+            let r = await fetch('/api/tts/speechify/key', {method: 'DELETE'});
+            let res = await r.json();
+            applySpeechifyKeyResponse(res, res.key_set ? 'تم حذف المفتاح المحفوظ؛ ما زال هناك مفتاح من البيئة.' : 'تم حذف المفتاح.');
+        } catch (e) {
+            let el = document.getElementById('speechifyKeyState');
+            if (el) { el.textContent = 'تعذر الاتصال بالخادم.'; el.style.color = 'var(--danger-ink)'; }
+        }
+    }
+
+    async function testSpeechifyConnection() {
+        let input = document.getElementById('speechifyApiKey');
+        let typed = input ? (input.value || '').trim() : '';
+        let el = document.getElementById('speechifyKeyState');
+        if (el) { el.textContent = 'جارٍ فحص الاتصال…'; el.style.color = 'var(--text-muted)'; }
+        try {
+            let r = await fetch('/api/tts/speechify/test', {
+                method: 'POST', headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify(typed ? {api_key: typed} : {})
+            });
+            let res = await r.json();
+            if (el) {
+                el.textContent = res.ok ? (res.message || 'الاتصال ناجح.') : (res.error || 'فشل الاتصال.');
+                el.style.color = res.ok ? 'var(--success)' : 'var(--danger-ink)';
+            }
+        } catch (e) {
+            if (el) { el.textContent = 'تعذر الاتصال بالخادم.'; el.style.color = 'var(--danger-ink)'; }
+        }
     }
 
     function makeRandomName(len) {
@@ -12343,8 +12739,10 @@ HTML_TEMPLATE = """
         setc('jocStrip', s.joc_strip);
         setc('jocDownloadTxt', s.joc_download_txt);
         setc('jocReviewTxt', s.joc_review_txt);
-        setc('jocMp3Index', s.joc_mp3_index && ttsAvailable);
+        setc('jocMp3Index', !!s.joc_mp3_index);
         setc('jocMp3ToDest', s.mp3_to_dest);
+        set('ttsEngine', s.tts_engine || 'edge');
+        set('speechifyVoice', s.speechify_voice || 'jad');
         set('ttsRate', s.tts_rate);
         setc('jocBackgroundAudio', s.background_audio);
         set('backgroundVolume', s.background_volume == null ? 0.02 : s.background_volume);
@@ -12368,6 +12766,8 @@ HTML_TEMPLATE = """
             joc_mp3_index: gc('jocMp3Index'),
             mp3_to_dest: gc('jocMp3ToDest'),
             tts_voice: g('ttsVoice'),
+            tts_engine: g('ttsEngine') || 'edge',
+            speechify_voice: g('speechifyVoice') || 'jad',
             tts_rate: g('ttsRate'),
             mask_mode: maskMode || 'noise',
             background_audio: gc('jocBackgroundAudio'),
@@ -12381,21 +12781,29 @@ HTML_TEMPLATE = """
         // exactly what the draft exists to prevent.
         if (indexDraftActive) return;
         setSettingsState('جارٍ الحفظ...', '', 'indexSaveState');
-        fetch('/api/index_settings', {
-            method: 'POST', headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify(gatherIndexSettings())
-        })
-            .then(function(r) { return r.json().then(function(d) { return { ok: r.ok, data: d }; }); })
-            .then(function(res) {
-                if (!res.ok) { setSettingsState(res.data.error || 'تعذر حفظ إعدادات الفهرس', 'err', 'indexSaveState'); return; }
-                // The server echoes the canonical shape, so the form shows what
-                // was actually written (clamped numbers, validated booleans).
-                savedIndexSettings = res.data.settings;
-                applyIndexSettingsToUI(savedIndexSettings);
-                setSettingsState('تم حفظ إعدادات الفهرس.', 'ok', 'indexSaveState');
-                setTimeout(function() { setSettingsState('', '', 'indexSaveState'); }, 2500);
+        let keyInput = document.getElementById('speechifyApiKey');
+        let keyPending = (keyInput && keyInput.value.trim())
+            ? saveSpeechifyKey() : Promise.resolve(true);
+        keyPending.then(function(keySaved) {
+            if (!keySaved) {
+                setSettingsState('تعذر حفظ مفتاح Speechify؛ لم تُحفظ الإعدادات.', 'err', 'indexSaveState');
+                return;
+            }
+            return fetch('/api/index_settings', {
+                method: 'POST', headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify(gatherIndexSettings())
             })
-            .catch(function() { setSettingsState('تعذر الاتصال بالخادم', 'err', 'indexSaveState'); });
+                .then(function(r) { return r.json().then(function(d) { return { ok: r.ok, data: d }; }); })
+                .then(function(res) {
+                    if (!res.ok) { setSettingsState(res.data.error || 'تعذر حفظ إعدادات الفهرس', 'err', 'indexSaveState'); return; }
+                    // The server echoes the canonical shape, so the form shows what
+                    // was actually written (clamped numbers, validated booleans).
+                    savedIndexSettings = res.data.settings;
+                    applyIndexSettingsToUI(savedIndexSettings);
+                    setSettingsState('تم حفظ إعدادات الفهرس.', 'ok', 'indexSaveState');
+                    setTimeout(function() { setSettingsState('', '', 'indexSaveState'); }, 2500);
+                });
+        }).catch(function() { setSettingsState('تعذر الاتصال بالخادم', 'err', 'indexSaveState'); });
     }
 
     // A read-out of the saved settings in the create dialog, so the user does
@@ -12417,13 +12825,18 @@ HTML_TEMPLATE = """
         if (gc('jocDownloadTxt')) rows.push('سيُحمَّل ملف <b>.txt</b> بعد الإنشاء.');
         if (gc('jocReviewTxt')) rows.push('ستُفتح مراجعة النص قبل المتابعة.');
         if (gc('jocMp3Index')) {
-            let voiceSel = document.getElementById('ttsVoice');
+            let engine = g('ttsEngine') || 'edge';
+            let engineLabel = engine === 'speechify' ? 'Speechify' : 'Edge TTS';
+            let voiceSel = document.getElementById(engine === 'speechify' ? 'speechifyVoice' : 'ttsVoice');
             let voiceLabel = (voiceSel && voiceSel.selectedIndex >= 0)
                 ? voiceSel.options[voiceSel.selectedIndex].textContent.split(' — ')[0]
-                : g('ttsVoice');
-            let line = 'سيُولَّد <b>MP3</b> بصوت <b>' + esc(voiceLabel) + '</b>';
+                : (engine === 'speechify' ? g('speechifyVoice') : g('ttsVoice'));
+            let line = 'سيُولَّد <b>MP3</b> بواسطة <b>' + esc(engineLabel) + '</b> بصوت <b>' + esc(voiceLabel) + '</b>';
             line += gc('jocMp3ToDest') ? ' ويُحفظ في <b>الوجهة</b> مباشرة.' : ' ويُحمَّل على الجهاز.';
             rows.push(line);
+            if (engine === 'speechify' && !speechifyKeySet) {
+                rows.push('تنبيه: مفتاح Speechify غير محفوظ بعد.');
+            }
             if (maskMode && maskMode !== 'none') rows.push('مع تمويه: <b>' + esc(MASK_LABELS[maskMode] || maskMode) + '</b>.');
             if (gc('jocBackgroundAudio')) rows.push('خلفية متكررة بمستوى <b>' + esc(g('backgroundVolume')) + '</b>، بعد المقدمة فقط.');
         } else {
@@ -12531,11 +12944,20 @@ HTML_TEMPLATE = """
         }
         let mp3Name = nameBase + '.mp3';
         let saveToDest = document.getElementById('jocMp3ToDest').checked;
-        let voice = document.getElementById('ttsVoice').value || 'ar-AE-HamdanNeural';
+        let engine = document.getElementById('ttsEngine').value || 'edge';
+        let speechifyVoice = document.getElementById('speechifyVoice').value || 'jad';
+        if (doMp3 && engine === 'speechify' && !speechifyKeySet) {
+            alert('أضف مفتاح Speechify واحفظه من الإعدادات › الفهرس أولاً.');
+            return;
+        }
+        let voice = engine === 'speechify'
+            ? speechifyVoice
+            : (document.getElementById('ttsVoice').value || 'ar-AE-HamdanNeural');
         let rate = document.getElementById('ttsRate').value || '+0%';
         currentJocTxtName = txtName;
         pendingJocActions = { txtName: txtName, downloadTxt: downloadTxt, doMp3: doMp3, mp3Name: mp3Name,
-                              voice: voice, rate: rate, obfuscate: obfuscate,
+                              voice: voice, rate: rate, engine: engine, speechifyVoice: speechifyVoice,
+                              obfuscate: obfuscate,
                               saveToDest: saveToDest, saveDir: dest,
                               backgroundAudio: backgroundAudio, backgroundVolume: backgroundVolume };
         
@@ -12651,7 +13073,8 @@ HTML_TEMPLATE = """
 
         if(a.doMp3) {
             currentTtsFileName = a.mp3Name;
-            document.getElementById('modalTitle').innerText = 'جاري تحويل الفهرس إلى MP3 (Edge TTS)...';
+            let engineLabel = a.engine === 'speechify' ? 'Speechify' : 'Edge TTS';
+            document.getElementById('modalTitle').innerText = 'جاري تحويل الفهرس إلى MP3 (' + engineLabel + ')...';
             document.getElementById('cancelProgressBtn').style.display = 'block';
             showProgressModal();
             fetch('/api/tts_index', {
@@ -12661,6 +13084,8 @@ HTML_TEMPLATE = """
                     index: txt,
                     voice: a.voice,
                     rate: a.rate,
+                    engine: a.engine || 'edge',
+                    speechify_voice: a.speechifyVoice || 'jad',
                     filename: a.mp3Name,
                     chunk_size: 3000,
                     obfuscate: a.obfuscate,
@@ -14609,10 +15034,14 @@ def _coerce_index_settings(body):
     as_choice('joc_mode', ('1', '2', '3'))
     as_choice('joc_template', ('1', '2', '3', '4', '5'))
     as_choice('tts_rate', TTS_RATES)
+    as_choice('tts_engine', TTS_ENGINES)
     as_choice('mask_mode', ('none', 'noise', 'file'))
     voice = body.get('tts_voice')
     if isinstance(voice, str) and 0 < len(voice) <= 64:
         out['tts_voice'] = voice
+    speechify_voice = body.get('speechify_voice')
+    if isinstance(speechify_voice, str) and speechify_voice in SPEECHIFY_VOICES:
+        out['speechify_voice'] = speechify_voice
     for key in ('joc_strip', 'joc_download_txt', 'joc_review_txt',
                 'joc_mp3_index', 'mp3_to_dest', 'background_audio'):
         as_bool(key)
@@ -15232,10 +15661,51 @@ def generate_joc_index():
 # ------------- TTS (Edge) Routes -------------
 @app.route('/api/tts/voices')
 def tts_voices():
-    return jsonify({'voices': TTS_VOICES, 'default': TTS_DEFAULT_VOICE, 'available': EDGE_TTS_AVAILABLE})
+    return jsonify({
+        'voices': TTS_VOICES,
+        'default': TTS_DEFAULT_VOICE,
+        'available': EDGE_TTS_AVAILABLE,
+        'engines': tts_engine_catalog(),
+        'default_engine': 'edge',
+    })
+
+
+@app.route('/api/tts/speechify/key', methods=['POST', 'DELETE'])
+def speechify_key_route():
+    """Save or clear the Speechify key; the key is never echoed back."""
+    if request.method == 'DELETE':
+        if not clear_speechify_api_key():
+            return jsonify({'error': 'تعذر حذف المفتاح من الجهاز'}), 500
+        log_event('Speechify API key cleared')
+        return jsonify(dict({'ok': True}, **speechify_key_status()))
+    body = request.get_json(silent=True) or {}
+    key = body.get('api_key') if isinstance(body, dict) else None
+    if not isinstance(key, str) or not key.strip():
+        return jsonify({'error': 'أدخل مفتاح Speechify أولاً.'}), 400
+    key = key.strip()
+    if len(key) > 512 or any(ch.isspace() for ch in key):
+        return jsonify({'error': 'مفتاح Speechify غير صالح.'}), 400
+    if not save_speechify_api_key(key):
+        return jsonify({'error': 'تعذر حفظ المفتاح على الجهاز'}), 500
+    log_event('Speechify API key updated')
+    return jsonify(dict({'ok': True}, **speechify_key_status()))
+
+
+@app.route('/api/tts/speechify/test', methods=['POST'])
+def speechify_test_route():
+    body = request.get_json(silent=True) or {}
+    key = body.get('api_key') if isinstance(body, dict) else None
+    if isinstance(key, str):
+        key = key.strip() or None
+    try:
+        check_speechify_connection(key)
+    except SpeechifyError as exc:
+        return jsonify({'ok': False, 'error': str(exc)}), 400
+    return jsonify({'ok': True, 'message': 'الاتصال بـ Speechify ناجح.'})
 
 def tts_thread_task(index_text, voice, rate, out_name, chunk_size, obfuscate=False,
-                    dest_dir=None, background_audio=False, background_volume=0.02):
+                    dest_dir=None, background_audio=False, background_volume=0.02,
+                    engine='edge', speechify_voice=None):
     """Synthesise the index MP3 and merge it.
 
     `dest_dir` writes the final MP3 straight into the destination folder (no
@@ -15247,7 +15717,16 @@ def tts_thread_task(index_text, voice, rate, out_name, chunk_size, obfuscate=Fal
     # starts, so a poll can never read the previous run's result.
     custom_path = os.path.join(TTS_CACHE_DIR, "custom_audio.mp3")
     try:
-        if not EDGE_TTS_AVAILABLE:
+        engine = engine or 'edge'
+        if engine not in TTS_ENGINES:
+            raise RuntimeError('محرك الصوت المحدد غير مدعوم.')
+        speechify_key = ''
+        if engine == 'speechify':
+            speechify_key = get_speechify_api_key()
+            if not speechify_key:
+                raise RuntimeError('مفتاح Speechify غير محفوظ. أضفه من الإعدادات › الفهرس.')
+            voice = speechify_voice if speechify_voice in SPEECHIFY_VOICES else SPEECHIFY_DEFAULT_VOICE
+        elif not EDGE_TTS_AVAILABLE:
             raise RuntimeError("حزمة edge-tts غير مثبتة. قم بتشغيل: pip install edge-tts")
         if not index_text.strip():
             raise RuntimeError("الفهرس فارغ - لا يوجد نص للتحويل")
@@ -15260,7 +15739,10 @@ def tts_thread_task(index_text, voice, rate, out_name, chunk_size, obfuscate=Fal
             raise RuntimeError('ملف المقدمة غير موجود؛ اختره مرة أخرى.')
         chunks = chunk_index_text(index_text, chunk_size)
         total = len(chunks)
-        voice_label = TTS_VOICES.get(voice, voice)
+        if engine == 'speechify':
+            voice_label = 'Speechify — ' + SPEECHIFY_VOICES.get(voice, voice)
+        else:
+            voice_label = TTS_VOICES.get(voice, voice)
         try: rate_show = rate if rate else '+0%'
         except Exception: rate_show = '+0%'
         set_state(total=total, file=f'الصوت: {voice_label} — تم تقسيم النص إلى {total} جزء')
@@ -15277,14 +15759,22 @@ def tts_thread_task(index_text, voice, rate, out_name, chunk_size, obfuscate=Fal
         finished = 0
         pool = ThreadPoolExecutor(max_workers=workers)
         try:
-            futures = {
-                pool.submit(synthesize_chunk_with_retry, chunk, voice, rate, path): i
-                for i, (chunk, path) in enumerate(zip(chunks, chunk_files), 1)
-            }
+            if engine == 'speechify':
+                futures = {
+                    pool.submit(synthesize_speechify_chunk_with_retry,
+                                chunk, voice, path, speechify_key): i
+                    for i, (chunk, path) in enumerate(zip(chunks, chunk_files), 1)
+                }
+            else:
+                futures = {
+                    pool.submit(synthesize_chunk_with_retry, chunk, voice, rate, path): i
+                    for i, (chunk, path) in enumerate(zip(chunks, chunk_files), 1)
+                }
             # One deadline per chunk, measured here as well: the per-request
             # timeout inside the worker frees its socket, and this second bound
             # guarantees the run ends even if a thread never returns at all.
-            deadlines = {fut: time.time() + chunk_timeout(chunk) * TTS_CHUNK_ATTEMPTS + TTS_CHUNK_GRACE
+            attempts = SPEECHIFY_RETRY_LIMIT if engine == 'speechify' else TTS_CHUNK_ATTEMPTS
+            deadlines = {fut: time.time() + chunk_timeout(chunk) * attempts + TTS_CHUNK_GRACE
                          for fut, chunk in zip(futures, chunks)}
             pending = set(futures)
             waiting_since = time.time()
@@ -15385,7 +15875,20 @@ def tts_thread_task(index_text, voice, rate, out_name, chunk_size, obfuscate=Fal
 def tts_index():
     data = request.json or {}
     index_text = data.get('index') or ''
-    voice = data.get('voice') or TTS_DEFAULT_VOICE
+    engine = data.get('engine') or APP_INDEX_SETTINGS.get('tts_engine') or 'edge'
+    if engine not in TTS_ENGINES:
+        return jsonify({'error': 'محرك الصوت المحدد غير مدعوم.'}), 400
+    speechify_voice = (data.get('speechify_voice')
+                       or APP_INDEX_SETTINGS.get('speechify_voice')
+                       or SPEECHIFY_DEFAULT_VOICE)
+    if speechify_voice not in SPEECHIFY_VOICES:
+        return jsonify({'error': 'صوت Speechify المحدد غير مدعوم.'}), 400
+    if engine == 'speechify':
+        if not get_speechify_api_key():
+            return jsonify({'error': 'احفظ مفتاح Speechify أولاً من الإعدادات › الفهرس.'}), 400
+        voice = speechify_voice
+    else:
+        voice = data.get('voice') or TTS_DEFAULT_VOICE
     rate = data.get('rate') or '+0%'
     out_name = data.get('filename') or 'JOC_Index.mp3'
     if not out_name.lower().endswith('.mp3'):
@@ -15441,7 +15944,8 @@ def tts_index():
         ACTIVE_THREAD = threading.Thread(
             target=tts_thread_task,
             args=(index_text, voice, rate, out_name, chunk_size, obfuscate,
-                  dest_dir or None, background_audio, background_volume),
+                  dest_dir or None, background_audio, background_volume,
+                  engine, speechify_voice),
             daemon=True)
         ACTIVE_THREAD.start()
     return jsonify({'success': True, 'saved_to_dest': bool(dest_dir)})
