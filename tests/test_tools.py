@@ -1076,6 +1076,62 @@ class FileOrderToolTests(unittest.TestCase):
         self.assertEqual([e.name for e in os.scandir(child)], ['1.mp3', '2.mp3', '10.mp3'])
         self.assertGreaterEqual(snap['result']['folders_reordered'], 1)
 
+    def test_protected_android_data_is_skipped_but_sorting_continues(self):
+        root = os.path.join(self.tmp, 'بطاقة')
+        protected = os.path.join(root, 'Android', 'data',
+                                 'org.telegram.messenger')
+        music = os.path.join(root, 'محاضرات')
+        os.makedirs(protected)
+        os.makedirs(music)
+        for name in ('z.mp3', 'a.mp3'):
+            with open(os.path.join(protected, name), 'wb') as handle:
+                handle.write(name.encode('utf-8'))
+            with open(os.path.join(music, name), 'wb') as handle:
+                handle.write(name.encode('utf-8'))
+        response = self.client.post('/api/tools/file_order/run', json={
+            'path': root, 'options': {'scope': 'destination'},
+        })
+        self.assertEqual(response.status_code, 200, response.get_json())
+        snap = self._wait_job(response.get_json()['job_id'])
+        self.assertEqual(snap['status'], 'done', snap)
+        self.assertEqual([e.name for e in os.scandir(music)],
+                         ['a.mp3', 'z.mp3'])
+        self.assertEqual(sorted(os.listdir(protected)), ['a.mp3', 'z.mp3'])
+        with open(os.path.join(protected, 'a.mp3'), 'rb') as handle:
+            self.assertEqual(handle.read(), b'a.mp3')
+        combined = ' '.join(snap['result'].get('warnings', []))
+        self.assertIn('مجلد محمي', combined)
+
+    def test_unreadable_subfolder_is_skipped_without_aborting(self):
+        root = os.path.join(self.tmp, 'جذر')
+        good = os.path.join(root, 'جيد')
+        bad = os.path.join(root, 'مفقود')
+        os.makedirs(good)
+        os.makedirs(bad)
+        for name in ('2.mp3', '1.mp3'):
+            with open(os.path.join(good, name), 'wb') as handle:
+                handle.write(name.encode('utf-8'))
+        from unittest import mock
+        real_scandir = os.scandir
+
+        def flaky_scandir(path='.'):
+            if os.path.abspath(str(path)) == os.path.abspath(bad):
+                raise FileNotFoundError(2, 'No such file or directory', str(path))
+            return real_scandir(path)
+
+        with mock.patch('os.scandir', side_effect=flaky_scandir):
+            response = self.client.post('/api/tools/file_order/run', json={
+                'path': root, 'options': {'scope': 'folder'},
+            })
+            self.assertEqual(response.status_code, 200, response.get_json())
+            snap = self._wait_job(response.get_json()['job_id'])
+        self.assertEqual(snap['status'], 'done', snap)
+        self.assertEqual([e.name for e in os.scandir(good)],
+                         ['1.mp3', '2.mp3'])
+        self.assertTrue(os.path.isdir(bad))
+        combined = ' '.join(snap['result'].get('warnings', []))
+        self.assertIn('غير مقروء', combined)
+
     def test_rejects_non_directory_root(self):
         target = os.path.join(self.tmp, 'ملف.txt')
         with open(target, 'w', encoding='utf-8') as handle:

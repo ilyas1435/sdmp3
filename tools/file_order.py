@@ -68,7 +68,38 @@ def _protect_root(path):
     return path, True
 
 
-def _scan(root):
+def _protected_dir_reason(path):
+    """Protected Android volumes/folders that must never be reordered."""
+    try:
+        real = os.path.realpath(path)
+    except Exception:
+        real = str(path)
+    parts = [part for part in real.replace('\\', '/').split('/') if part]
+    for index in range(len(parts) - 1):
+        if (parts[index].lower() == 'android'
+                and parts[index + 1].lower() in ('data', 'obb')):
+            return 'مجلد خاص بتطبيقات أندرويد (Android/{})'.format(
+                parts[index + 1])
+    try:
+        import project as app
+    except Exception:
+        return ''
+    try:
+        reason = app.android_private_reason(path)
+        if reason:
+            return reason
+    except Exception:
+        pass
+    try:
+        reason = app.protected_target_reason(path)
+        if reason:
+            return reason
+    except Exception:
+        pass
+    return ''
+
+
+def _scan(root, root_can_replace=True):
     """Collect folders bottom-up with their original metadata and order."""
     import project as app
     folders = []
@@ -77,31 +108,45 @@ def _scan(root):
     def natural(name):
         return app.natural_sort_key(name)
 
-    def walk(path, can_replace):
+    def walk(path, can_replace, is_root=False):
         try:
             entries = list(os.scandir(path))
         except OSError as exc:
-            raise ToolError('تعذر قراءة المجلد: {} ({})'.format(path, exc))
+            if is_root:
+                raise ToolError('تعذر قراءة المجلد: {} ({})'.format(path, exc))
+            warnings.append('تم تخطي مجلد غير مقروء: {}'.format(path))
+            return False
         try:
             dir_stat = os.stat(path, follow_symlinks=False)
         except OSError as exc:
-            raise ToolError('تعذر قراءة بيانات المجلد: {} ({})'.format(path, exc))
+            if is_root:
+                raise ToolError('تعذر قراءة بيانات المجلد: {} ({})'.format(path, exc))
+            warnings.append('تم تخطي مجلد غير مقروء: {}'.format(path))
+            return False
         original = []
         direct_files = []
         child_dirs = []
         special = []
         for entry in entries:
             name = entry.name
+            full = os.path.join(path, name)
             try:
                 if entry.is_symlink():
                     special.append(name)
                     continue
                 st = entry.stat(follow_symlinks=False)
-            except OSError as exc:
-                raise ToolError('تعذر قراءة العنصر: {} ({})'.format(
-                    os.path.join(path, name), exc))
+            except OSError:
+                special.append(name)
+                warnings.append('تم تخطي عنصر غير مقروء: {}'.format(full))
+                continue
             mode = st.st_mode
             if stat_module.S_ISDIR(mode):
+                protected = _protected_dir_reason(full)
+                if protected:
+                    special.append(name)
+                    warnings.append('تم تخطي مجلد محمي: {} ({})'.format(
+                        full, protected))
+                    continue
                 original.append(name)
                 child_dirs.append(name)
             elif stat_module.S_ISREG(mode):
@@ -110,12 +155,19 @@ def _scan(root):
                                      stat_module.S_IMODE(mode)))
             else:
                 special.append(name)
+        kept_dirs = []
         for name in child_dirs:
-            walk(os.path.join(path, name), True)
+            if walk(os.path.join(path, name), True):
+                kept_dirs.append(name)
+            else:
+                special.append(name)
+                if name in original:
+                    original.remove(name)
+        child_dirs = kept_dirs
         sorted_names = sorted(original, key=natural)
         needs = not special and original != sorted_names
         if special:
-            warnings.append('تم تخطي مجلد يحتوي عناصر خاصة أو روابط رمزية: {}'.format(path))
+            warnings.append('تم تخطي مجلد يحتوي عناصر خاصة أو محمية: {}'.format(path))
         folders.append({
             'path': path,
             'can_replace': bool(can_replace),
@@ -131,26 +183,32 @@ def _scan(root):
             'dir_mtime_ns': dir_stat.st_mtime_ns,
             'dir_mode': stat_module.S_IMODE(dir_stat.st_mode),
         })
+        return True
 
-    walk(root, True)
+    walk(root, root_can_replace, is_root=True)
     return folders, warnings
 
 
 def _summary_stats(folders):
     total = len(folders)
-    unsorted = sum(1 for f in folders if f['needs_sort'])
+    unsorted = sum(1 for f in folders
+                   if f['needs_sort'] and f['can_replace'])
     skipped = sum(1 for f in folders
                   if not f['needs_sort'] and not f['special'])
     special = sum(1 for f in folders if f['special'])
-    files = sum(len(f['files']) for f in folders if f['needs_sort'])
-    size = sum(f['direct_bytes'] for f in folders if f['needs_sort'])
+    files = sum(len(f['files']) for f in folders
+                if f['needs_sort'] and f['can_replace'])
+    size = sum(f['direct_bytes'] for f in folders
+               if f['needs_sort'] and f['can_replace'])
     return total, unsorted, skipped, special, files, size
 
 
 def analyze(root):
     path = _validate_directory(root)
-    _protect_root(path)
-    folders, warnings = _scan(path)
+    path, can_replace = _protect_root(path)
+    folders, warnings = _scan(path, can_replace)
+    if not can_replace:
+        warnings.append('جذر التخزين نفسه لا يُستبدل؛ ستُرتّب المجلدات الداخلية فقط: {}'.format(path))
     total, unsorted, skipped, special, files, size = _summary_stats(folders)
     rows = [
         {'label': 'المجلد', 'value': path, 'icon': 'ico-folder', 'ltr': False},
@@ -382,7 +440,9 @@ def run(root, options, progress):
         busy = app.busy_worker_reason('هناك عملية نسخ أو حذف قيد التشغيل — انتظر انتهاءها ثم أعد المحاولة')
         if busy:
             raise ToolError(busy)
-    folders, warnings = _scan(path)
+    folders, warnings = _scan(path, can_replace)
+    if not can_replace:
+        warnings.append('جذر التخزين نفسه لا يُستبدل؛ ستُرتّب المجلدات الداخلية فقط: {}'.format(path))
     total, _unsorted, _skipped, _special, _files, _size = _summary_stats(folders)
     progress.set_total(total)
     stats = {'folders': 0, 'files': 0, 'bytes': 0}
@@ -395,7 +455,6 @@ def run(root, options, progress):
         current = plan['path']
         can_replace = plan['can_replace'] if current == path else True
         if not can_replace:
-            warnings.append('تم تخطي ترتيب جذر التخزين نفسه (يجب اختيار مجلد داخله): {}'.format(current))
             progress.complete_item('folder', current=os.path.basename(current),
                                    message='مرتب مسبقاً')
             continue
@@ -409,8 +468,11 @@ def run(root, options, progress):
         try:
             live = [entry.name for entry in os.scandir(current)
                     if entry.name in plan['names']]
-        except OSError as exc:
-            raise ToolError('تعذر قراءة المجلد: {} ({})'.format(current, exc))
+        except OSError:
+            warnings.append('تم تخطي مجلد اختفى أو تعذرت قراءته أثناء الترتيب: {}'.format(current))
+            progress.complete_item('folder', current=os.path.basename(current),
+                                   message='تم التخطي')
+            continue
         sorted_live = sorted(live, key=natural)
         needs = live != sorted_live
         if needs:
