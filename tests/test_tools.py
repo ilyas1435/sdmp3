@@ -70,7 +70,8 @@ class ToolboxTests(unittest.TestCase):
     def test_catalog_schema_and_preset_coercion(self):
         tools = self.client.get('/api/tools').get_json()['tools']
         self.assertEqual([tool['id'] for tool in tools],
-                         ['audio_compressor', 'mp3_checker', 'file_metadata'])
+                         ['audio_compressor', 'mp3_checker', 'file_order',
+                          'file_metadata'])
         tool = tools[0]
         self.assertEqual(tool['name'], 'ضاغط ملفات MP3 الجماعي')
         self.assertEqual(tool['icon'], 'ico-music')
@@ -86,7 +87,17 @@ class ToolboxTests(unittest.TestCase):
         self.assertEqual(checker_schema['fields'][1]['key'], 'deep')
         self.assertTrue(checker_schema['presets']['recursive'])
         self.assertFalse(checker_schema['presets']['deep'])
-        meta = tools[2]
+        order_tool = tools[2]
+        self.assertEqual(order_tool['name'], 'ترتيب الملفات')
+        self.assertEqual(order_tool['icon'], 'ico-arrow-down')
+        self.assertEqual(order_tool['category'], 'ملفات')
+        order_schema = self.client.get('/api/tools/file_order').get_json()
+        self.assertEqual(order_schema['fields'][0]['key'], 'scope')
+        self.assertEqual(order_schema['presets']['scope'], 'folder')
+        self.assertEqual(order_schema['ui']['summary'], 'folder_order')
+        self.assertEqual(order_schema['ui']['dest_scope_field'], 'scope')
+        self.assertEqual(order_schema['ui']['dest_scope_value'], 'destination')
+        meta = tools[3]
         self.assertEqual(meta['name'], 'معلومات الملف والتواريخ')
         self.assertEqual(meta['icon'], 'ico-info')
         self.assertEqual(meta['category'], 'ملفات')
@@ -842,6 +853,243 @@ class ToolboxTests(unittest.TestCase):
         snap = self._wait_job(first.get_json()['job_id'])
         self.assertEqual(snap['status'], 'done', snap)
 
+
+
+
+class FileOrderToolTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.tmp = self.temp.name
+        self.tools_dir = os.path.join(self.tmp, 'tools')
+        shutil.copytree(sdmp3_tools.TOOLS_DIR, self.tools_dir)
+        self.old_tools_dir = sdmp3_tools.TOOLS_DIR
+        sdmp3_tools.TOOLS_DIR = self.tools_dir
+        sdmp3_tools.reset_tool_state()
+        project.app.testing = True
+        self.client = project.app.test_client()
+
+    def tearDown(self):
+        try:
+            sdmp3_tools.reset_tool_state()
+        finally:
+            sdmp3_tools.TOOLS_DIR = self.old_tools_dir
+            self.temp.cleanup()
+
+    def _wait_job(self, job_id, timeout=30):
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            snap = self.client.get('/api/tool-progress').get_json()
+            if snap.get('job_id') == job_id and not snap.get('active'):
+                return snap
+            time.sleep(0.03)
+        self.fail('tool job did not finish')
+
+    def _natural(self, names):
+        return sorted(names, key=project.natural_sort_key)
+
+    def _create_unsorted_tree(self):
+        root = os.path.join(self.tmp, 'محاضرات')
+        child = os.path.join(root, 'مجلد فرعي')
+        os.makedirs(child)
+        # Create in an order that is deliberately not natural.
+        for name in ('10.mp3', '2.mp3', '1.mp3'):
+            with open(os.path.join(root, name), 'wb') as handle:
+                handle.write(('data-' + name).encode('utf-8'))
+        for name in ('10.mp3', '2.mp3', '1.mp3'):
+            with open(os.path.join(child, name), 'wb') as handle:
+                handle.write(('child-' + name).encode('utf-8'))
+        return root, child
+
+    def test_analyze_reports_unsorted_folders_and_temp_size(self):
+        root, child = self._create_unsorted_tree()
+        response = self.client.post('/api/tools/file_order/analyze',
+                                    json={'path': root})
+        self.assertEqual(response.status_code, 200, response.get_json())
+        data = response.get_json()
+        self.assertEqual(data['kind'], 'folder')
+        self.assertEqual(data['folder_count'], 2)
+        labels = [row['label'] for row in data['rows']]
+        self.assertIn('إجمالي المجلدات', labels)
+        self.assertIn('تحتاج ترتيب', labels)
+        self.assertIn('حجم النسخ المطلوب (مؤقت)', labels)
+        self.assertEqual(data['bytes_to_copy'],
+                         sum(os.path.getsize(os.path.join(root, n))
+                             for n in ('10.mp3', '2.mp3', '1.mp3'))
+                         + sum(os.path.getsize(os.path.join(child, n))
+                               for n in ('10.mp3', '2.mp3', '1.mp3')))
+
+    def test_run_reorders_physically_natural_and_preserves_data(self):
+        root, child = self._create_unsorted_tree()
+        mtime = 1700000000
+        os.utime(os.path.join(root, '1.mp3'), (mtime, mtime))
+        os.utime(os.path.join(child, '2.mp3'), (mtime, mtime))
+        root_mtime = os.stat(root).st_mtime
+        child_mtime = os.stat(child).st_mtime
+        response = self.client.post('/api/tools/file_order/run', json={
+            'path': root, 'options': {'scope': 'folder'},
+        })
+        self.assertEqual(response.status_code, 200, response.get_json())
+        snap = self._wait_job(response.get_json()['job_id'])
+        self.assertEqual(snap['status'], 'done', snap)
+        result = snap['result']
+        self.assertEqual(result['folders_scanned'], 2)
+        self.assertEqual(result['folders_reordered'], 2)
+        self.assertEqual(result['files_copied'], 6)
+        for folder, prefix in ((root, 'data-'), (child, 'child-')):
+            names = [entry.name for entry in os.scandir(folder)]
+            self.assertEqual(names, self._natural(names))
+            expected_names = ({'1.mp3', '2.mp3', '10.mp3', 'مجلد فرعي'}
+                              if folder == root else {'1.mp3', '2.mp3', '10.mp3'})
+            self.assertEqual(set(names), expected_names)
+            self.assertEqual(sorted(os.listdir(folder)), sorted(names))
+            for name in names:
+                fpath = os.path.join(folder, name)
+                if os.path.isdir(fpath):
+                    continue
+                with open(fpath, 'rb') as handle:
+                    self.assertEqual(handle.read(), (prefix + name).encode('utf-8'))
+            self.assertFalse(any(name.startswith('.sdmp3_order_')
+                                 for name in os.listdir(folder)))
+        self.assertAlmostEqual(os.path.getmtime(os.path.join(root, '1.mp3')),
+                               mtime, places=3)
+        self.assertAlmostEqual(os.path.getmtime(os.path.join(child, '2.mp3')),
+                               mtime, places=3)
+        self.assertAlmostEqual(os.stat(root).st_mtime, root_mtime, places=3)
+        self.assertAlmostEqual(os.stat(child).st_mtime, child_mtime, places=3)
+        # No staging folders left beside the root.
+        self.assertFalse(any(name.startswith('.sdmp3_order_')
+                             for name in os.listdir(self.tmp)))
+
+    def test_already_natural_folder_is_skipped(self):
+        root = os.path.join(self.tmp, 'مرتب')
+        os.makedirs(root)
+        names = ['1.mp3', '2.mp3', '10.mp3']
+        for name in names:
+            with open(os.path.join(root, name), 'wb') as handle:
+                handle.write(b'x')
+        initial = [entry.name for entry in os.scandir(root)]
+        response = self.client.post('/api/tools/file_order/run', json={
+            'path': root, 'options': {'scope': 'folder'},
+        })
+        self.assertEqual(response.status_code, 200, response.get_json())
+        snap = self._wait_job(response.get_json()['job_id'])
+        self.assertEqual(snap['status'], 'done', snap)
+        if initial == self._natural(initial):
+            self.assertEqual(snap['result']['folders_reordered'], 0)
+            self.assertEqual(snap['result']['files_copied'], 0)
+            self.assertIn('مرتبة مسبقاً', snap['result']['summary']['note'])
+        self.assertEqual([entry.name for entry in os.scandir(root)],
+                         self._natural(initial))
+
+    def test_failed_copy_leaves_original_intact_and_cleans_staging(self):
+        root, child = self._create_unsorted_tree()
+        from unittest import mock
+        real_copy = project.copy_file_sequential
+
+        def short_copy(src, dst, cancel_check=None, on_bytes=None):
+            with open(src, 'rb') as inp, open(dst, 'wb') as out:
+                out.write(inp.read(1))
+            if on_bytes:
+                on_bytes(1)
+            return 1
+
+        with mock.patch.object(project, 'copy_file_sequential', side_effect=short_copy):
+            response = self.client.post('/api/tools/file_order/run', json={
+                'path': root, 'options': {'scope': 'folder'},
+            })
+            self.assertEqual(response.status_code, 200, response.get_json())
+            snap = self._wait_job(response.get_json()['job_id'])
+        self.assertEqual(snap['status'], 'error', snap)
+        self.assertIn('حجم الملف', snap['error'])
+        for folder, expected_names, prefix in (
+                (root, {'10.mp3', '2.mp3', '1.mp3', 'مجلد فرعي'}, 'data-'),
+                (child, {'10.mp3', '2.mp3', '1.mp3'}, 'child-')):
+            self.assertEqual(set(os.listdir(folder)), expected_names)
+            for name in expected_names:
+                path = os.path.join(folder, name)
+                if not os.path.isdir(path):
+                    with open(path, 'rb') as handle:
+                        self.assertEqual(handle.read(),
+                                         (prefix + name).encode('utf-8'))
+        self.assertFalse(any(name.startswith('.sdmp3_order_')
+                             for name in os.listdir(self.tmp)))
+
+    def test_commit_failure_rolls_back_original_folder(self):
+        root = os.path.join(self.tmp, 'تراجع')
+        os.makedirs(root)
+        for name in ('2.mp3', '1.mp3'):
+            with open(os.path.join(root, name), 'wb') as handle:
+                handle.write(('v-' + name).encode('utf-8'))
+        os.makedirs(os.path.join(root, 'فرعي'))
+        with open(os.path.join(root, 'فرعي', 'داخل.mp3'), 'wb') as handle:
+            handle.write(b'inner')
+        from unittest import mock
+        real_rename = os.rename
+        state = {'new_folder': '', 'failed': False}
+
+        def flaky_rename(src, dst):
+            # Allow moving the original aside, then fail once while populating
+            # the new folder (after at least one entry has been moved).
+            if not state['failed'] and state['new_folder'] and \
+                    os.path.dirname(os.path.abspath(dst)) == state['new_folder']:
+                state['failed'] = True
+                raise OSError('simulated rename failure')
+            res = real_rename(src, dst)
+            if src == root and os.path.isdir(dst) and not state['new_folder']:
+                state['new_folder'] = root
+            return res
+
+        with mock.patch('os.rename', side_effect=flaky_rename):
+            response = self.client.post('/api/tools/file_order/run', json={
+                'path': root, 'options': {'scope': 'folder'},
+            })
+            self.assertEqual(response.status_code, 200, response.get_json())
+            snap = self._wait_job(response.get_json()['job_id'])
+        self.assertEqual(snap['status'], 'error', snap)
+        self.assertEqual(set(os.listdir(root)), {'1.mp3', '2.mp3', 'فرعي'})
+        with open(os.path.join(root, '1.mp3'), 'rb') as handle:
+            self.assertEqual(handle.read(), b'v-1.mp3')
+        with open(os.path.join(root, 'فرعي', 'داخل.mp3'), 'rb') as handle:
+            self.assertEqual(handle.read(), b'inner')
+        self.assertFalse(any(name.startswith('.sdmp3_order_')
+                             for name in os.listdir(self.tmp)))
+
+    def test_sorted_parent_with_child_replacement_is_resorted_live(self):
+        root = os.path.join(self.tmp, 'أب')
+        child = os.path.join(root, 'a')
+        os.makedirs(child)
+        for name in ('b.mp3', 'c.mp3'):
+            with open(os.path.join(root, name), 'wb') as handle:
+                handle.write(name.encode('utf-8'))
+        for name in ('10.mp3', '2.mp3', '1.mp3'):
+            with open(os.path.join(child, name), 'wb') as handle:
+                handle.write(name.encode('utf-8'))
+        if [e.name for e in os.scandir(root)] != ['a', 'b.mp3', 'c.mp3']:
+            self.skipTest('filesystem does not expose creation order')
+        response = self.client.post('/api/tools/file_order/run', json={
+            'path': root, 'options': {'scope': 'folder'},
+        })
+        self.assertEqual(response.status_code, 200, response.get_json())
+        snap = self._wait_job(response.get_json()['job_id'])
+        self.assertEqual(snap['status'], 'done', snap)
+        self.assertEqual([e.name for e in os.scandir(root)], ['a', 'b.mp3', 'c.mp3'])
+        self.assertEqual([e.name for e in os.scandir(child)], ['1.mp3', '2.mp3', '10.mp3'])
+        self.assertGreaterEqual(snap['result']['folders_reordered'], 1)
+
+    def test_rejects_non_directory_root(self):
+        target = os.path.join(self.tmp, 'ملف.txt')
+        with open(target, 'w', encoding='utf-8') as handle:
+            handle.write('x')
+        response = self.client.post('/api/tools/file_order/analyze',
+                                    json={'path': target})
+        self.assertEqual(response.status_code, 400)
+        response = self.client.post('/api/tools/file_order/run', json={
+            'path': target, 'options': {'scope': 'folder'},
+        })
+        self.assertEqual(response.status_code, 200, response.get_json())
+        snap = self._wait_job(response.get_json()['job_id'])
+        self.assertEqual(snap['status'], 'error')
+        self.assertIn('المجلدات فقط', snap['error'])
 
 if __name__ == '__main__':
     unittest.main()

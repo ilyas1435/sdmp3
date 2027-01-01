@@ -1,0 +1,31 @@
+{
+  "name": "ترتيب الملفات",
+  "icon": "ico-arrow-down",
+  "description": "يعيد كتابة ترتيب الملفات والمجلدات داخل مجلد محدد أو كل مجلدات الوجهة بالترتيب الطبيعي (1، 2، 10) ليقرأها الراديو والفهرس الصوتي بالترتيب الصحيح.",
+  "category": "ملفات",
+  "fields": [
+    {
+      "key": "scope",
+      "label": "نطاق الترتيب",
+      "type": "select",
+      "default": "folder",
+      "icon": "ico-folder",
+      "tone": "accent",
+      "help": "المجلد المحدد يقوم بترتيبه مع كل المجلدات الفرعية داخله. كل مجلدات الوجهة يستخدم مجلد الوجهة المختار حالياً في التطبيق.",
+      "options": [
+        {"value": "folder", "label": "المجلد المحدد ومجلداته الفرعية"},
+        {"value": "destination", "label": "كل مجلدات الوجهة الحالية"}
+      ]
+    }
+  ],
+  "presets": {
+    "scope": "folder"
+  },
+  "ui": {
+    "summary": "folder_order",
+    "action_label": "ابدأ الترتيب",
+    "archive_mode": "file",
+    "dest_scope_field": "scope",
+    "dest_scope_value": "destination"
+  }
+}

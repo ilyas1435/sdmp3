@@ -7992,6 +7992,7 @@ HTML_TEMPLATE = """
     let activeToolAnalysis = null;
     let activeToolJobId = '';
     let toolAnalyzeSeq = 0;
+    let toolScopeAnalyzeSeq = 0;
     let toolPollTimer = null;
     let toolRunning = false;
     let toolLastSnapshot = null;
@@ -8021,6 +8022,72 @@ HTML_TEMPLATE = """
     function toolActionLabel() {
         return (activeToolSchema && activeToolSchema.ui && activeToolSchema.ui.action_label)
             ? activeToolSchema.ui.action_label : 'تشغيل';
+    }
+
+    function resolveToolTarget(schema, options) {
+        if (!toolTarget) return null;
+        let runPath = toolTarget.path;
+        let runName = toolTarget.name;
+        let runMode = toolTarget.mode;
+        let ui = (schema && schema.ui) ? schema.ui : {};
+        if (ui.dest_scope_field && options &&
+                String(options[ui.dest_scope_field]) === String(ui.dest_scope_value)) {
+            let dest = (document.getElementById('custom_dest_path').value || '').trim();
+            if (!dest) return null;
+            runPath = dest;
+            runName = String(dest).split('/').filter(Boolean).pop() || dest;
+            runMode = 'dest';
+        }
+        return {path: runPath, name: runName, mode: runMode};
+    }
+
+    function syncToolScopeTarget(reanalyze) {
+        if (!activeToolSchema || !toolTarget) return;
+        let schema = activeToolSchema;
+        let options = collectToolOptions();
+        let resolved = resolveToolTarget(schema, options);
+        let targetLine = document.getElementById('toolModalTarget');
+        if (targetLine) targetLine.textContent = resolved ? resolved.path : 'لم تُحدَّد وجهة بعد';
+        if (!reanalyze) return;
+        let seq = ++toolScopeAnalyzeSeq;
+        let box = document.getElementById('toolAnalysisBox');
+        let runBtn = document.getElementById('toolRunBtn');
+        if (!resolved) {
+            box.innerHTML = '';
+            let warn = document.createElement('div');
+            warn.className = 'tool-warning';
+            warn.textContent = 'لم تُحدَّد وجهة في شاشة التطبيق الرئيسية بعد — اختر وجهة ثم أعد المحاولة.';
+            box.appendChild(warn);
+            if (runBtn) runBtn.disabled = true;
+            return;
+        }
+        box.innerHTML = '<div class="tool-empty">جاري تحليل المجلد…</div>';
+        if (runBtn) runBtn.disabled = true;
+        fetchToolJson('/api/tools/' + encodeURIComponent(schema.id) + '/analyze', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({path: resolved.path})
+        }).then(function(data) {
+            if (seq !== toolScopeAnalyzeSeq || activeToolSchema !== schema) return;
+            activeToolAnalysis = data;
+            renderToolAnalysis(data, schema);
+            updateToolEstimator();
+            if (runBtn) {
+                runBtn.disabled = !!toolRunning;
+                runBtn.textContent = toolRunning ? 'أداة أخرى قيد التشغيل' : toolActionLabel();
+            }
+        }).catch(function(err) {
+            if (seq !== toolScopeAnalyzeSeq || activeToolSchema !== schema) return;
+            box.innerHTML = '';
+            let warn = document.createElement('div');
+            warn.className = 'tool-warning';
+            warn.textContent = err.message || 'فشل تحليل المجلد';
+            box.appendChild(warn);
+            if (runBtn) {
+                runBtn.disabled = !!toolRunning;
+                runBtn.textContent = toolRunning ? 'أداة أخرى قيد التشغيل' : toolActionLabel();
+            }
+        });
     }
 
     function flushToolPresetSave() {
@@ -8221,6 +8288,10 @@ HTML_TEMPLATE = """
                 input.onchange = function() {
                     updateToolEstimator();
                     scheduleToolPresetSave(true);
+                    if (activeToolSchema && activeToolSchema.ui &&
+                            activeToolSchema.ui.dest_scope_field === field.key) {
+                        syncToolScopeTarget(true);
+                    }
                 };
             } else if (field.type === 'range') {
                 let valueOut = document.createElement('span');
@@ -8527,6 +8598,7 @@ HTML_TEMPLATE = """
         activeToolSchema = null;
         activeToolAnalysis = null;
         toolAnalyzeSeq += 1;
+        toolScopeAnalyzeSeq += 1;
         let seq = toolAnalyzeSeq;
         applyToolIcon(document.getElementById('toolModalIcon'), 'ico-toolbox', 'ico-toolbox');
         document.getElementById('toolModalName').textContent = 'جاري تحميل الأداة…';
@@ -8557,11 +8629,14 @@ HTML_TEMPLATE = """
             runBtn.style.display = analyzeOnly ? 'none' : '';
             renderToolHeader(schema);
             renderToolFields(schema);
+            let initialTarget = resolveToolTarget(schema, collectToolOptions());
+            if (initialTarget) document.getElementById('toolModalTarget').textContent = initialTarget.path;
+            let analyzePath = initialTarget ? initialTarget.path : toolTarget.path;
             analysisBox.innerHTML = '<div class="tool-empty">جاري تحليل العنصر…</div>';
             return fetchToolJson('/api/tools/' + encodeURIComponent(toolId) + '/analyze', {
                 method: 'POST',
                 headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({path: toolTarget.path})
+                body: JSON.stringify({path: analyzePath})
             }).then(function(data) {
                 if (seq !== toolAnalyzeSeq) return;
                 activeToolAnalysis = data;
@@ -8594,6 +8669,7 @@ HTML_TEMPLATE = """
         flushPendingToolPresetSave();
         document.getElementById('toolModal').style.display = 'none';
         toolAnalyzeSeq += 1;
+        toolScopeAnalyzeSeq += 1;
         activeToolSchema = null;
         activeToolAnalysis = null;
         toolTarget = null;
@@ -9136,8 +9212,15 @@ HTML_TEMPLATE = """
         if (activeToolSchema.ui && activeToolSchema.ui.analyze_only) return;
         flushPendingToolPresetSave();
         let schema = activeToolSchema;
-        let target = {path: toolTarget.path, name: toolTarget.name, mode: toolTarget.mode};
         let options = collectToolOptions();
+        let resolved = resolveToolTarget(schema, options);
+        if (!resolved) {
+            if (typeof showAppToast === 'function') {
+                showAppToast('حدد وجهة في الصفحة الرئيسية أولاً.', 'error');
+            }
+            return;
+        }
+        let target = {path: resolved.path, name: resolved.name, mode: resolved.mode};
         document.getElementById('toolModal').style.display = 'none';
         let task = {
             localId: 'task' + (++toolTaskSeq),
