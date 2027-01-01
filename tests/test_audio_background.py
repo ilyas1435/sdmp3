@@ -169,7 +169,7 @@ class AudioBackgroundTests(unittest.TestCase):
         args = worker.call_args.kwargs['args']
         self.assertEqual(args[5], 'file')
         self.assertEqual(args[7:9], (True, 0.03))
-        self.assertEqual(args[-2:], ('edge', 'jad'))
+        self.assertEqual(args[-2:], ('edge', 'taym'))
 
     def test_worker_combines_both_features_and_cleans_chunks(self):
         shutil.copyfile(self.background, self.cache / 'background_audio.bin')
@@ -313,15 +313,16 @@ class SpeechifySettingsTests(unittest.TestCase):
         self.state_patch.stop()
         self.temp.cleanup()
 
-    def test_defaults_and_metadata_expose_jad_first_with_edge_default(self):
+    def test_defaults_and_metadata_expose_taym_first_with_edge_default(self):
         self.assertEqual(sdmp3_state.DEFAULT_INDEX_SETTINGS['tts_engine'], 'edge')
-        self.assertEqual(sdmp3_state.DEFAULT_INDEX_SETTINGS['speechify_voice'], 'jad')
+        self.assertEqual(sdmp3_state.DEFAULT_INDEX_SETTINGS['speechify_voice'], 'taym')
         data = self.client.get('/api/tts/voices').get_json()
         self.assertEqual(data['default_engine'], 'edge')
         self.assertEqual(data['engines']['edge']['default_voice'], 'ar-AE-HamdanNeural')
         sp = data['engines']['speechify']
-        self.assertEqual(sp['default_voice'], 'jad')
-        self.assertEqual(list(sp['voices'].keys()), ['jad', 'taym'])
+        self.assertEqual(sp['default_voice'], 'taym')
+        self.assertEqual(sp['voice_order'], ['taym', 'jad', 'ismail'])
+        self.assertEqual(set(sp['voices'].keys()), {'taym', 'jad', 'ismail'})
         self.assertEqual(sp['model'], 'simba-3.5')
         self.assertEqual(sp['language'], 'ar')
         self.assertFalse(sp['key_set'])

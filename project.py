@@ -3309,10 +3309,11 @@ TTS_ENGINE_LABELS = {'edge': 'Edge TTS', 'speechify': 'Speechify'}
 SPEECHIFY_API_BASE = 'https://api.speechify.ai'
 SPEECHIFY_MODEL = 'simba-3.5'
 SPEECHIFY_LANGUAGE = 'ar'
-SPEECHIFY_DEFAULT_VOICE = 'jad'
+SPEECHIFY_DEFAULT_VOICE = 'taym'
 SPEECHIFY_VOICES = {
+    'taym': 'عربي – تيم (رجل — الأفضل للعربية)',
     'jad': 'عربي – جاد (رجل)',
-    'taym': 'عربي – تيم (رجل)',
+    'ismail': 'عربي – إسماعيل (رجل)',
 }
 SPEECHIFY_CREDENTIAL_KEY = 'speechify_api_key'
 SPEECHIFY_RETRY_LIMIT = 3
@@ -3489,6 +3490,7 @@ def tts_engine_catalog():
             'key_set': bool(status['key_set']),
             'key_source': status['key_source'],
             'voices': SPEECHIFY_VOICES,
+            'voice_order': list(SPEECHIFY_VOICES.keys()),
             'default_voice': SPEECHIFY_DEFAULT_VOICE,
             'model': SPEECHIFY_MODEL,
             'language': SPEECHIFY_LANGUAGE,
@@ -4614,6 +4616,17 @@ HTML_TEMPLATE = """
         .assign-new { display:flex; gap:8px; margin-top:10px; }
         .assign-new input { margin:0; flex:1; min-width:0; }
         .assign-new .btn { flex-shrink:0; }
+        .assign-dest-folders { display:none; flex-direction:column; gap:6px; margin-top:8px;
+            padding:8px; border:1px solid var(--border); border-radius:10px; background:var(--surface-field); }
+        .assign-dest-folders.is-open { display:flex; }
+        .assign-dest-title { font-size:calc(10.5px * var(--font-scale)); color:var(--text-muted); padding:0 2px 2px; }
+        .assign-dest-list { display:flex; flex-wrap:wrap; gap:6px; max-height:30vh; overflow-y:auto; }
+        .assign-dest-btn { display:inline-flex; align-items:center; gap:6px; max-width:100%; padding:6px 9px;
+            border:1px solid var(--border); border-radius:9px; background:var(--surface-card); color:var(--text);
+            font-family:inherit; font-size:calc(11.5px * var(--font-scale)); cursor:pointer; }
+        .assign-dest-btn:hover, .assign-dest-btn:focus-visible { border-color:var(--accent); background:var(--surface-card-2); }
+        .assign-dest-btn .icon { width:13px; height:13px; color:var(--accent-secondary); flex-shrink:0; }
+        .assign-dest-empty { font-size:calc(10.5px * var(--font-scale)); color:var(--text-muted); padding:2px; }
         /* One line per selected item, the same anatomy as the source browser:
            order arrows · checkbox · chevron · icon · name · folder chip · size ·
            remove. No second line and no box per row — this is a list, not a stack
@@ -5376,6 +5389,10 @@ HTML_TEMPLATE = """
         <div class="assign-new">
             <input type="text" id="assignNewName" placeholder="مجلد جديد..." maxlength="80" autocomplete="off">
             <button type="button" class="btn btn-primary btn-sm" onclick="createAssignGroup()">إنشاء</button>
+        </div>
+        <div id="assignDestFolders" class="assign-dest-folders" aria-live="polite">
+            <div class="assign-dest-title">مجلدات الوجهة الحالية — اضغط لاختيار أحدها</div>
+            <div id="assignDestList" class="assign-dest-list"></div>
         </div>
         <div id="assignError" class="settings-save-state err"></div>
         <div class="modal-footer">
@@ -7184,6 +7201,8 @@ HTML_TEMPLATE = """
     // The folder chip on a row, and «نقل إلى…» in the bulk bar, open this list:
     // it is the touch-friendly way to do what drag & drop does on a desktop.
     let assignPaths = [];
+    let assignDestLoadedFor = null;
+    let assignDestLoading = false;
 
     function closeAssignGroup(event) {
         if (event && event.target && event.target.id !== 'assignGroupModal') return;
@@ -7208,6 +7227,11 @@ HTML_TEMPLATE = """
         if (err) err.textContent = '';
         let input = document.getElementById('assignNewName');
         if (input) input.value = '';
+        assignDestLoadedFor = null;
+        let destBox = document.getElementById('assignDestFolders');
+        if (destBox) destBox.classList.remove('is-open');
+        let destList = document.getElementById('assignDestList');
+        if (destList) destList.innerHTML = '';
         renderAssignGroupList();
         let modal = document.getElementById('assignGroupModal');
         if (modal) modal.style.display = 'flex';
@@ -7375,6 +7399,67 @@ HTML_TEMPLATE = """
         if (!err) {
             // The sheet only creates at the root, so the clash check is the root
             // siblings' names (a created folder or a selected item).
+            err = queueTree.some(function(node) {
+                return queueNodeLabel(node).toLowerCase() === name.toLowerCase();
+            }) ? 'يوجد عنصر بنفس الاسم في جذر الوجهة' : '';
+        }
+        if (err) {
+            let box = document.getElementById('assignError');
+            if (box) box.textContent = err;
+            return;
+        }
+        let created = makeCreatedNode(name);
+        queueTree.push(created);
+        if (movePathsToNode(assignPaths, created)) closeAssignGroup();
+        else {
+            queueTree = queueTree.filter(function(node) { return node !== created; });
+            renderGroupUI();
+        }
+    }
+
+    // Existing destination folders: tapping the new-folder field reveals the
+    // folders already on the chosen destination, so one can be picked (merged)
+    // instead of typing its exact name. Typing still creates a new folder.
+    function loadAssignDestinationFolders(force) {
+        let box = document.getElementById('assignDestFolders');
+        let list = document.getElementById('assignDestList');
+        if (!box || !list) return;
+        let dest = (document.getElementById('custom_dest_path').value || '').trim().replace(/\\/+$/, '');
+        if (!force && assignDestLoadedFor === dest) { box.classList.add('is-open'); return; }
+        if (assignDestLoading) return;
+        assignDestLoadedFor = dest;
+        box.classList.add('is-open');
+        if (!dest) {
+            list.innerHTML = '<div class="assign-dest-empty">اختر مجلد الوجهة أولاً من الصفحة الرئيسية.</div>';
+            return;
+        }
+        assignDestLoading = true;
+        list.innerHTML = '<div class="assign-dest-empty">جاري قراءة مجلدات الوجهة…</div>';
+        fetch('/api/items?path=' + encodeURIComponent(dest) + '&sort=name', {cache:'no-store'})
+            .then(function(r) { if (!r.ok) throw new Error('items'); return r.json(); })
+            .then(function(data) {
+                let folders = (data.items || []).filter(function(it) { return it.is_dir; });
+                if (!folders.length) {
+                    list.innerHTML = '<div class="assign-dest-empty">لا توجد مجلدات في هذه الوجهة بعد — اكتب اسماً جديداً.</div>';
+                    return;
+                }
+                list.innerHTML = folders.map(function(it) {
+                    return '<button type="button" class="assign-dest-btn" data-dest-folder="' +
+                        esc(it.name) + '">' + spriteIcon('ico-folder') +
+                        '<span class="truncate-text">' + esc(it.name) + '</span></button>';
+                }).join('');
+            })
+            .catch(function() {
+                assignDestLoadedFor = null;
+                list.innerHTML = '<div class="assign-dest-empty">تعذر قراءة مجلدات الوجهة.</div>';
+            })
+            .finally(function() { assignDestLoading = false; });
+    }
+
+    function assignToDestinationFolder(name) {
+        if (!assignPaths.length || !name) return;
+        let err = groupSegmentError(name);
+        if (!err) {
             err = queueTree.some(function(node) {
                 return queueNodeLabel(node).toLowerCase() === name.toLowerCase();
             }) ? 'يوجد عنصر بنفس الاسم في جذر الوجهة' : '';
@@ -7712,6 +7797,16 @@ HTML_TEMPLATE = """
     if (assignNewEl) {
         assignNewEl.addEventListener('keydown', function(e) {
             if (e.key === 'Enter') { e.preventDefault(); createAssignGroup(); }
+        });
+        assignNewEl.addEventListener('focus', function() { loadAssignDestinationFolders(false); });
+        assignNewEl.addEventListener('click', function() { loadAssignDestinationFolders(true); });
+    }
+    let assignDestListEl = document.getElementById('assignDestList');
+    if (assignDestListEl) {
+        assignDestListEl.addEventListener('click', function(e) {
+            let btn = e.target.closest ? e.target.closest('button[data-dest-folder]') : null;
+            if (!btn) return;
+            assignToDestinationFolder(btn.getAttribute('data-dest-folder'));
         });
     }
     // ---- persistence: the cart survives a refresh ------------------------
@@ -12598,11 +12693,14 @@ HTML_TEMPLATE = """
         syncModalFront();
     })();
 
-    function fillVoiceSelect(sel, voices, defaultVoice, selectedVoice) {
+    function fillVoiceSelect(sel, voices, defaultVoice, selectedVoice, voiceOrder) {
         if (!sel) return;
         sel.innerHTML = '';
         let map = voices || {};
-        Object.keys(map).forEach(function(v) {
+        let order = Array.isArray(voiceOrder) && voiceOrder.length
+            ? voiceOrder.filter(function(v) { return Object.prototype.hasOwnProperty.call(map, v); })
+            : Object.keys(map);
+        order.forEach(function(v) {
             let o = document.createElement('option');
             o.value = v;
             o.textContent = map[v] + ' — ' + v;
@@ -12627,7 +12725,8 @@ HTML_TEMPLATE = """
                             data.default || 'ar-AE-HamdanNeural', saved.tts_voice);
             let spInfo = ttsEngineInfo.speechify || {};
             fillVoiceSelect(document.getElementById('speechifyVoice'), spInfo.voices || {},
-                            spInfo.default_voice || 'jad', saved.speechify_voice);
+                            spInfo.default_voice || 'taym', saved.speechify_voice,
+                            spInfo.voice_order || ['taym', 'jad', 'ismail']);
             speechifyKeySet = !!spInfo.key_set;
             ttsAvailable = ttsEdgeAvailable || speechifyKeySet;
             let engineSel = document.getElementById('ttsEngine');
@@ -12742,7 +12841,7 @@ HTML_TEMPLATE = """
         setc('jocMp3Index', !!s.joc_mp3_index);
         setc('jocMp3ToDest', s.mp3_to_dest);
         set('ttsEngine', s.tts_engine || 'edge');
-        set('speechifyVoice', s.speechify_voice || 'jad');
+        set('speechifyVoice', s.speechify_voice || 'taym');
         set('ttsRate', s.tts_rate);
         setc('jocBackgroundAudio', s.background_audio);
         set('backgroundVolume', s.background_volume == null ? 0.02 : s.background_volume);
@@ -12767,7 +12866,7 @@ HTML_TEMPLATE = """
             mp3_to_dest: gc('jocMp3ToDest'),
             tts_voice: g('ttsVoice'),
             tts_engine: g('ttsEngine') || 'edge',
-            speechify_voice: g('speechifyVoice') || 'jad',
+            speechify_voice: g('speechifyVoice') || 'taym',
             tts_rate: g('ttsRate'),
             mask_mode: maskMode || 'noise',
             background_audio: gc('jocBackgroundAudio'),
@@ -12945,7 +13044,7 @@ HTML_TEMPLATE = """
         let mp3Name = nameBase + '.mp3';
         let saveToDest = document.getElementById('jocMp3ToDest').checked;
         let engine = document.getElementById('ttsEngine').value || 'edge';
-        let speechifyVoice = document.getElementById('speechifyVoice').value || 'jad';
+        let speechifyVoice = document.getElementById('speechifyVoice').value || 'taym';
         if (doMp3 && engine === 'speechify' && !speechifyKeySet) {
             alert('أضف مفتاح Speechify واحفظه من الإعدادات › الفهرس أولاً.');
             return;
@@ -13085,7 +13184,7 @@ HTML_TEMPLATE = """
                     voice: a.voice,
                     rate: a.rate,
                     engine: a.engine || 'edge',
-                    speechify_voice: a.speechifyVoice || 'jad',
+                    speechify_voice: a.speechifyVoice || 'taym',
                     filename: a.mp3Name,
                     chunk_size: 3000,
                     obfuscate: a.obfuscate,

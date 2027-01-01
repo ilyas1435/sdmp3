@@ -55,7 +55,7 @@ DEFAULT_INDEX_SETTINGS = {
     'mp3_to_dest': True,
     'tts_voice': 'ar-AE-HamdanNeural',
     'tts_engine': 'edge',
-    'speechify_voice': 'jad',
+    'speechify_voice': 'taym',
     'tts_rate': '+0%',
     'mask_mode': 'noise',
     'background_audio': False,
@@ -552,7 +552,7 @@ if __name__ == '__main__':  # pragma: no cover - manual report
         save_index_settings(custom)
         assert 'joc_filename' not in load_index_settings()
         assert load_index_settings()['tts_engine'] == 'edge'
-        assert load_index_settings()['speechify_voice'] == 'jad'
+        assert load_index_settings()['speechify_voice'] == 'taym'
         assert save_tts_credentials({'speechify_api_key': 'secret'}) is True
         assert load_tts_credentials()['speechify_api_key'] == 'secret'
     finally:
