@@ -3735,6 +3735,9 @@ HTML_TEMPLATE = """
         .btn-outline.is-open { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-text); }
         .btn-outline:hover { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent-soft); }
         .btn-sm { padding: 8px 12px; min-height: 38px; font-size: calc(12.5px * var(--font-scale)); }
+        .file-pick-input { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0 0 0 0); clip-path:inset(50%); white-space:nowrap; border:0; opacity:0; pointer-events:none; }
+        label.btn { text-decoration:none; }
+        label.btn.is-disabled { opacity:0.5; cursor:not-allowed; pointer-events:none; transform:none; }
         /* The index is the one tool that matters, so it wears the accent — as a
            soft tint, because the filled button belongs to «بدء النسخ». */
         .btn-joc { background: var(--accent-3-soft); border: 1px solid var(--accent-3); color: var(--accent-3-text); }
@@ -5159,9 +5162,9 @@ HTML_TEMPLATE = """
                         </span>
                     </label>
                     <div class="photo-background-controls">
-                        <input type="file" id="photoBackgroundFile" accept="image/png,image/jpeg,image/webp" hidden aria-label="اختيار صورة خلفية" onchange="handlePhotoBackgroundFile(this)">
+                        <input type="file" id="photoBackgroundFile" class="file-pick-input" accept="image/png,image/jpeg,image/webp" aria-label="اختيار صورة خلفية" onchange="handlePhotoBackgroundFile(this)">
                         <div class="photo-background-actions">
-                            <button type="button" class="btn btn-outline" onclick="choosePhotoBackground()">اختيار صورة</button>
+                            <label for="photoBackgroundFile" class="btn btn-outline" role="button" tabindex="0" onkeydown="if(event.key===' '||event.key==='Enter'){event.preventDefault();this.click();}">اختيار صورة</label>
                             <button type="button" class="btn btn-outline" id="removePhotoBackgroundBtn" disabled onclick="removePhotoBackground()">إزالة الصورة</button>
                         </div>
                         <img id="photoBackgroundPreview" class="photo-background-preview" alt="معاينة صورة الخلفية" hidden>
@@ -5395,9 +5398,9 @@ HTML_TEMPLATE = """
                                     <span class="settings-option-copy"><svg class="icon settings-option-icon" aria-hidden="true"><use href="#ico-music"></use></svg><span>خلفية صوتية متكررة للفهرس</span></span>
                                 </label>
                                 <div id="backgroundAudioOptions" style="display:none; flex-direction:column; gap:8px; margin-top:6px;">
-                                    <input type="file" id="jocBackgroundFile" accept=".mp3,.wav,.m4a,.aac,.ogg,.opus,.flac,audio/*" hidden onchange="uploadBackgroundAudio(this.files[0])">
+                                    <input type="file" id="jocBackgroundFile" class="file-pick-input" accept=".mp3,.wav,.m4a,.aac,.ogg,.opus,.flac,audio/*" onchange="uploadBackgroundAudio(this.files[0])">
                                     <div style="display:flex; align-items:center; gap:8px; min-width:0;">
-                                        <button type="button" id="backgroundUploadBtn" class="btn btn-outline btn-sm" style="flex-shrink:0;" onclick="document.getElementById('jocBackgroundFile').click()">اختر ملف الخلفية</button>
+                                        <label for="jocBackgroundFile" id="backgroundUploadBtn" class="btn btn-outline btn-sm" role="button" tabindex="0" style="flex-shrink:0;" onkeydown="if(event.key===' '||event.key==='Enter'){event.preventDefault();this.click();}">اختر ملف الخلفية</label>
                                         <span id="backgroundAudioName" class="truncate-text settings-note">لم يتم اختيار ملف بعد</span>
                                     </div>
                                     <div>
@@ -5427,11 +5430,11 @@ HTML_TEMPLATE = """
 
                                 <div id="customFileBox" style="display:none; margin-top:8px;">
                                     <div style="display:flex; align-items:center; gap:10px; background:var(--surface-field); border:1px dashed var(--border); border-radius:10px; padding:10px 12px;">
-                                        <input type="file" id="jocCustomAudio" accept=".mp3,audio/mpeg" hidden>
-                                        <button type="button" class="btn btn-outline btn-sm" style="white-space:nowrap; flex-shrink:0;" onclick="document.getElementById('jocCustomAudio').click()">
+                                        <input type="file" id="jocCustomAudio" class="file-pick-input" accept=".mp3,audio/mpeg">
+                                        <label for="jocCustomAudio" class="btn btn-outline btn-sm" role="button" tabindex="0" style="white-space:nowrap; flex-shrink:0;" onkeydown="if(event.key===' '||event.key==='Enter'){event.preventDefault();this.click();}">
                                             <svg class="icon" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>
                                             اختر ملف MP3
-                                        </button>
+                                        </label>
                                         <span id="customAudioName" style="flex:1; font-size:calc(12.5px * var(--font-scale)); color:var(--text-muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">لم يتم اختيار ملف بعد</span>
                                     </div>
                                 </div>
@@ -12073,7 +12076,8 @@ HTML_TEMPLATE = """
         let input = document.getElementById('jocBackgroundFile');
         let button = document.getElementById('backgroundUploadBtn');
         name.textContent = 'جارٍ تحميل الخلفية وفحصها…';
-        input.disabled = button.disabled = true;
+        input.disabled = true;
+        if (button) { button.classList.add('is-disabled'); button.setAttribute('aria-disabled', 'true'); }
         try {
             let form = new FormData();
             form.append('file', file);
@@ -12086,7 +12090,8 @@ HTML_TEMPLATE = """
             name.textContent = e.message || 'تعذر تحميل الخلفية.';
         } finally {
             backgroundUploadPending = false;
-            input.disabled = button.disabled = false;
+            input.disabled = false;
+            if (button) { button.classList.remove('is-disabled'); button.removeAttribute('aria-disabled'); }
             input.value = '';
         }
     }
