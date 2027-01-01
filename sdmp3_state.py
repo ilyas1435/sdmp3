@@ -24,6 +24,7 @@ SETTINGS_FILE = 'settings.json'
 SEARCH_HISTORY_FILE = 'search_history.json'
 INDEX_SETTINGS_FILE = 'index_settings.json'
 TTS_CREDENTIALS_FILE = 'tts_credentials.json'
+TTS_BACKGROUND_FILE = 'tts_background_audio'
 SAVED_OPERATIONS_FILE = 'saved_operations.json'
 
 SETTINGS_VERSION = 3
@@ -60,6 +61,7 @@ DEFAULT_INDEX_SETTINGS = {
     'mask_mode': 'noise',
     'background_audio': False,
     'background_volume': 0.02,
+    'background_name': '',
 }
 
 
@@ -553,6 +555,7 @@ if __name__ == '__main__':  # pragma: no cover - manual report
         assert 'joc_filename' not in load_index_settings()
         assert load_index_settings()['tts_engine'] == 'edge'
         assert load_index_settings()['speechify_voice'] == 'taym'
+        assert load_index_settings()['background_name'] == ''
         assert save_tts_credentials({'speechify_api_key': 'secret'}) is True
         assert load_tts_credentials()['speechify_api_key'] == 'secret'
     finally:

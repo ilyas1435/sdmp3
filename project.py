@@ -39,6 +39,7 @@ from sdmp3_state import (state_file, load_settings, save_settings,
                          load_search_history, save_search_history,
                          load_index_settings, save_index_settings,
                          load_tts_credentials, save_tts_credentials,
+                         TTS_BACKGROUND_FILE,
                          load_saved_operations, save_saved_operations,
                          SAVED_OPERATIONS_LIMIT, SAVED_OPERATION_PATH_LIMIT,
                          SAVED_OPERATION_GROUP_LIMIT,
@@ -3714,6 +3715,20 @@ def background_volume_value(value):
         return volume
     except (TypeError, ValueError):
         raise ValueError('مستوى الخلفية يجب أن يكون رقماً من 0 إلى 1 (الافتراضي 0.02).')
+
+
+def tts_background_audio_path():
+    """Persistent background audio, outside the throwaway per-PID cache."""
+    return state_file(TTS_BACKGROUND_FILE)
+
+
+def _index_settings_payload():
+    """Canonical settings plus a truthful background name from disk."""
+    with _settings_lock:
+        out = dict(APP_INDEX_SETTINGS)
+    if not os.path.isfile(tts_background_audio_path()):
+        out['background_name'] = ''
+    return out
 
 
 def combine_mp3_chunks(chunk_files, final_path, bitrate="64k", obfuscate=False, static_seconds=120,
@@ -10601,10 +10616,12 @@ HTML_TEMPLATE = """
             }
         }
         customUploaded = null;
-        backgroundUploaded = null;
+        if (!savedIndexSettings) {
+            backgroundUploaded = null;
+            document.getElementById('backgroundAudioName').textContent = 'لم يتم اختيار ملف بعد';
+        }
         let spKeyInput = document.getElementById('speechifyApiKey');
         if (spKeyInput) spKeyInput.value = '';
-        document.getElementById('backgroundAudioName').textContent = 'لم يتم اختيار ملف بعد';
         document.getElementById('jocBackgroundFile').value = '';
         let name = document.getElementById('customAudioName');
         if (name) name.textContent = 'لم يتم اختيار ملف بعد';
@@ -12507,11 +12524,11 @@ HTML_TEMPLATE = """
 
     async function uploadBackgroundAudio(file) {
         if (!file || backgroundUploadPending) return;
-        backgroundUploaded = null;
         backgroundUploadPending = true;
         let name = document.getElementById('backgroundAudioName');
         let input = document.getElementById('jocBackgroundFile');
         let button = document.getElementById('backgroundUploadBtn');
+        let previousLabel = name.textContent;
         name.textContent = 'جارٍ تحميل الخلفية وفحصها…';
         input.disabled = true;
         if (button) { button.classList.add('is-disabled'); button.setAttribute('aria-disabled', 'true'); }
@@ -12522,9 +12539,11 @@ HTML_TEMPLATE = """
             let result = await response.json();
             if (!response.ok || result.error) throw new Error(result.error || 'تعذر تحميل الخلفية.');
             backgroundUploaded = result.name;
+            if (savedIndexSettings) savedIndexSettings.background_name = result.name;
             name.textContent = result.name;
         } catch (e) {
-            name.textContent = e.message || 'تعذر تحميل الخلفية.';
+            name.textContent = previousLabel;
+            alert(e.message || 'تعذر تحميل الخلفية.');
         } finally {
             backgroundUploadPending = false;
             input.disabled = false;
@@ -12845,6 +12864,9 @@ HTML_TEMPLATE = """
         set('ttsRate', s.tts_rate);
         setc('jocBackgroundAudio', s.background_audio);
         set('backgroundVolume', s.background_volume == null ? 0.02 : s.background_volume);
+        backgroundUploaded = s.background_name || null;
+        let bgName = document.getElementById('backgroundAudioName');
+        if (bgName) bgName.textContent = s.background_name || 'لم يتم اختيار ملف بعد';
         toggleBackgroundAudio();
         if (s.mask_mode) setMaskMode(s.mask_mode);
         toggleMp3Index();
@@ -15160,7 +15182,7 @@ def api_index_settings():
     """
     global APP_INDEX_SETTINGS
     if request.method == 'GET':
-        return jsonify({'ok': True, 'settings': dict(APP_INDEX_SETTINGS)})
+        return jsonify({'ok': True, 'settings': _index_settings_payload()})
 
     body = request.json or {}
     if not isinstance(body, dict):
@@ -15175,7 +15197,7 @@ def api_index_settings():
         snapshot = dict(APP_INDEX_SETTINGS)
     if not save_index_settings(snapshot):
         return jsonify({'error': 'تعذر حفظ إعدادات الفهرس على الجهاز'}), 500
-    return jsonify({'ok': True, 'settings': snapshot})
+    return jsonify({'ok': True, 'settings': _index_settings_payload()})
 
 
 @app.route('/api/history')
@@ -15831,7 +15853,7 @@ def tts_thread_task(index_text, voice, rate, out_name, chunk_size, obfuscate=Fal
             raise RuntimeError("الفهرس فارغ - لا يوجد نص للتحويل")
 
         setup_tts_cache()
-        background_path = os.path.join(TTS_CACHE_DIR, "background_audio.bin") if background_audio else None
+        background_path = tts_background_audio_path() if background_audio else None
         if background_path and not os.path.isfile(background_path):
             raise RuntimeError('ملف الخلفية غير موجود؛ اختره مرة أخرى.')
         if obfuscate == 'file' and not os.path.isfile(custom_path):
@@ -16008,7 +16030,7 @@ def tts_index():
         background_volume = background_volume_value(data.get('background_volume', 0.02))
     except ValueError as e:
         return jsonify({'error': str(e)}), 400
-    if background_audio and not os.path.isfile(os.path.join(TTS_CACHE_DIR, "background_audio.bin")):
+    if background_audio and not os.path.isfile(tts_background_audio_path()):
         return jsonify({'error': 'اختر ملف الخلفية الصوتية أولاً.'}), 400
     if not shutil.which('ffmpeg'):
         return jsonify({'error': 'ffmpeg غير مثبت. ثبّته في Termux بالأمر: pkg install ffmpeg'}), 400
@@ -16052,6 +16074,7 @@ def tts_index():
 @app.route('/api/tts/background', methods=['POST'])
 def tts_background_upload():
     """Stage and validate a background; never replace audio used by a worker."""
+    global APP_INDEX_SETTINGS
     upload = request.files.get('file')
     if not upload or not upload.filename:
         return jsonify({'error': 'اختر ملف الخلفية الصوتية.'}), 400
@@ -16062,7 +16085,10 @@ def tts_background_upload():
     if busy:
         return jsonify({'error': busy}), 409
     setup_tts_cache()
-    staging = os.path.join(TTS_CACHE_DIR, 'background_' + uuid.uuid4().hex + '.tmp')
+    target = tts_background_audio_path()
+    os.makedirs(os.path.dirname(target), exist_ok=True)
+    staging = target + '.' + uuid.uuid4().hex + '.tmp'
+    display_name = os.path.basename(upload.filename)
     try:
         upload.save(staging)
         _run_ffmpeg([
@@ -16073,8 +16099,22 @@ def tts_background_upload():
             busy = busy_worker_reason('انتظر انتهاء العملية الحالية قبل تغيير الخلفية.', 'tts')
             if busy:
                 return jsonify({'error': busy}), 409
-            os.replace(staging, os.path.join(TTS_CACHE_DIR, 'background_audio.bin'))
-        return jsonify({'success': True, 'name': os.path.basename(upload.filename)})
+            # One fixed path: replacing the background overwrites the old file.
+            os.replace(staging, target)
+            with _settings_lock:
+                APP_INDEX_SETTINGS = dict(APP_INDEX_SETTINGS)
+                APP_INDEX_SETTINGS['background_name'] = display_name
+                snapshot = dict(APP_INDEX_SETTINGS)
+            if not save_index_settings(snapshot):
+                return jsonify({'error': 'تعذر حفظ إعدادات الخلفية على الجهاز'}), 500
+        # Drop any background left in the legacy ephemeral cache.
+        try:
+            legacy = os.path.join(TTS_CACHE_DIR, 'background_audio.bin')
+            if os.path.isfile(legacy):
+                os.remove(legacy)
+        except OSError:
+            pass
+        return jsonify({'success': True, 'name': display_name})
     except FileNotFoundError:
         return jsonify({'error': 'ffmpeg غير مثبت. ثبّته بالأمر: pkg install ffmpeg'}), 400
     except Exception as e:

@@ -49,8 +49,11 @@ class AudioBackgroundTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory(prefix="sdmp3-audio-'")
         self.root = Path(self.temp.name)
         self.cache = self.root / 'cache'
+        self.state = self.root / 'state'
         self.patch = mock.patch.object(project, 'TTS_CACHE_DIR', str(self.cache))
         self.patch.start()
+        self.state_patch = mock.patch.object(sdmp3_state, 'STATE_DIR', str(self.state))
+        self.state_patch.start()
         project.setup_tts_cache()
         self.voice = self.root / 'voice.wav'
         self.background = self.root / 'background.wav'
@@ -59,6 +62,7 @@ class AudioBackgroundTests(unittest.TestCase):
         tone(self.background, 1000, 0.09, amplitude=0.25, rate=32000, channels=2)
         tone(self.intro, 0, 0.3, rate=48000, channels=2)
         self.saved_settings = dict(project.APP_INDEX_SETTINGS)
+        project.APP_INDEX_SETTINGS = dict(sdmp3_state.DEFAULT_INDEX_SETTINGS)
         self.active = project.ACTIVE_THREAD
         project.ACTIVE_THREAD = None
         project.reset_state()
@@ -68,6 +72,7 @@ class AudioBackgroundTests(unittest.TestCase):
         project.APP_INDEX_SETTINGS = self.saved_settings
         project.ACTIVE_THREAD = self.active
         project.reset_state()
+        self.state_patch.stop()
         self.patch.stop()
         self.temp.cleanup()
 
@@ -133,20 +138,66 @@ class AudioBackgroundTests(unittest.TestCase):
         response = self.client.post('/api/tts/background', data={
             'file': (io.BytesIO(data), 'خلفية.wav')})
         self.assertEqual(response.status_code, 200, response.get_json())
-        cached = self.cache / 'background_audio.bin'
+        cached = Path(project.tts_background_audio_path())
         self.assertEqual(cached.read_bytes(), data)
+        self.assertFalse((self.cache / 'background_audio.bin').exists())
+        self.assertEqual(project.tts_background_audio_path(),
+                         os.path.join(str(self.state), sdmp3_state.TTS_BACKGROUND_FILE))
+        settings = self.client.get('/api/index_settings').get_json()['settings']
+        self.assertEqual(settings['background_name'], 'خلفية.wav')
         bad = self.client.post('/api/tts/background', data={
             'file': (io.BytesIO(b'not audio'), 'broken.mp3')})
         self.assertEqual(bad.status_code, 400, bad.get_json())
         self.assertEqual(cached.read_bytes(), data)
-        self.assertEqual(list(self.cache.glob('background_*.tmp')), [])
+        self.assertEqual(list(self.state.glob('*.tmp')), [])
+        # Replacing overwrites the one fixed file in place; no second copy remains.
+        replacement = self.root / 'replacement.wav'
+        tone(replacement, 500, 0.08, amplitude=0.2, rate=32000, channels=2)
+        data2 = replacement.read_bytes()
+        replaced = self.client.post('/api/tts/background', data={
+            'file': (io.BytesIO(data2), 'بديل.wav')})
+        self.assertEqual(replaced.status_code, 200, replaced.get_json())
+        self.assertEqual(cached.read_bytes(), data2)
+        self.assertEqual([p.name for p in self.state.iterdir()
+                          if p.name.startswith(sdmp3_state.TTS_BACKGROUND_FILE)],
+                         [sdmp3_state.TTS_BACKGROUND_FILE])
+        settings = self.client.get('/api/index_settings').get_json()['settings']
+        self.assertEqual(settings['background_name'], 'بديل.wav')
+
+    def test_background_survives_restart_and_name_restores(self):
+        data = self.background.read_bytes()
+        self.assertEqual(self.client.post('/api/tts/background', data={
+            'file': (io.BytesIO(data), 'خلفية-دائمة.wav')}).status_code, 200)
+        saved = self.client.post('/api/index_settings', json={
+            'background_audio': True, 'background_volume': 0.04})
+        self.assertEqual(saved.status_code, 200, saved.get_json())
+        # Simulate a new process: rebuild in-memory settings from the state file.
+        fresh = sdmp3_state.load_index_settings()
+        self.assertTrue(fresh['background_audio'])
+        self.assertAlmostEqual(fresh['background_volume'], 0.04)
+        self.assertEqual(fresh['background_name'], 'خلفية-دائمة.wav')
+        self.assertTrue(Path(project.tts_background_audio_path()).is_file())
+        project.APP_INDEX_SETTINGS = fresh
+        payload = self.client.get('/api/index_settings').get_json()['settings']
+        self.assertEqual(payload['background_name'], 'خلفية-دائمة.wav')
+        with mock.patch.object(project.threading, 'Thread') as worker:
+            response = self.client.post('/api/tts_index', json={
+                'index': 'الفهرس', 'background_audio': True})
+        self.assertEqual(response.status_code, 200, response.get_json())
+        worker.assert_called_once()
 
     def test_upload_cannot_replace_file_while_busy(self):
         with mock.patch.object(project, 'busy_worker_reason', return_value='busy'):
             response = self.client.post('/api/tts/background', data={
                 'file': (io.BytesIO(self.background.read_bytes()), 'new.wav')})
         self.assertEqual(response.status_code, 409)
-        self.assertFalse((self.cache / 'background_audio.bin').exists())
+        self.assertFalse(Path(project.tts_background_audio_path()).exists())
+
+    def test_missing_background_file_does_not_claim_a_saved_name(self):
+        Path(project.tts_background_audio_path()).parent.mkdir(parents=True, exist_ok=True)
+        project.APP_INDEX_SETTINGS['background_name'] = 'stale.wav'
+        payload = self.client.get('/api/index_settings').get_json()['settings']
+        self.assertEqual(payload['background_name'], '')
 
     def test_route_requires_upload_and_checks_volume_before_starting(self):
         with mock.patch.object(project.threading, 'Thread') as worker:
@@ -160,7 +211,8 @@ class AudioBackgroundTests(unittest.TestCase):
             worker.assert_not_called()
 
     def test_route_passes_background_options_separately_from_intro(self):
-        shutil.copyfile(self.background, self.cache / 'background_audio.bin')
+        target = Path(project.tts_background_audio_path()); target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(self.background, target)
         with mock.patch.object(project.threading, 'Thread') as worker:
             response = self.client.post('/api/tts_index', json={
                 'index': 'الفهرس', 'obfuscate': 'file',
@@ -172,7 +224,8 @@ class AudioBackgroundTests(unittest.TestCase):
         self.assertEqual(args[-2:], ('edge', 'taym'))
 
     def test_worker_combines_both_features_and_cleans_chunks(self):
-        shutil.copyfile(self.background, self.cache / 'background_audio.bin')
+        target = Path(project.tts_background_audio_path()); target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(self.background, target)
         shutil.copyfile(self.intro, self.cache / 'custom_audio.mp3')
         def synthesize(text, voice, rate, out_path):
             shutil.copyfile(self.voice, out_path)
